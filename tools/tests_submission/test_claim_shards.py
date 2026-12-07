@@ -120,6 +120,22 @@ def main():
         check("pull request, screen out of time: deferred, not failed", rc == 0 and "| deferred |" in rep
               and "Checked exactly after the merge" in rep, rep)
 
+        # an array too narrow to screen (k at most the screen window) whose full check runs out of time:
+        # deferred too, not failed (in process, with ca_verify answering "timeout")
+        subn = make_sub(d, "test-claims-narrow", [("CA_9_2_4_3.txt", oa(rng))])
+        real = cs.run_ca_verify
+        cs.run_ca_verify = lambda *a, **kw: dict(outcome="timeout", seconds=1.0, missing=[], stderr="",
+                                                 summary="timeout")
+        try:
+            outn = os.path.join(d, "pr-narrow")
+            rc = cs.main([subn, "--table-dir", td, "--ca-verify", exe, "--threads", "1",
+                          "--budget-minutes", TINY, "--out", outn, "--credit-offline"])
+        finally:
+            cs.run_ca_verify = real
+        rep = open(os.path.join(outn, "report.md"), encoding="utf-8").read()
+        check("pull request, too narrow to screen and out of time: deferred, not failed",
+              rc == 0 and "| deferred |" in rep and "too narrow to screen; after the merge" in rep, rep)
+
         sub = make_sub(d, "test-claims-good", [("CA_9_2_4_3.txt", oa(rng)), ("CA_18_2_4_3.txt", oa(rng, 2))])
         rc, rep = check_sub(sub, td, exe, os.path.join(d, "pr-fast"))
         check("pull request, a small array the model calls slow but that finishes: verified there",

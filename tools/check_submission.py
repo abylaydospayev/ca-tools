@@ -1179,13 +1179,23 @@ def check_claim(cl, ctx, deadline):
                     raise ClaimError("ca_verify error: %s" % (r["stderr"] or r["summary"]))
                 else:
                     if k <= ctx["window"]:
-                        raise ClaimError("full verification did not finish within "
-                                         "%s and the array is too narrow to "
-                                         "screen" % fmt_secs(min(budget, left)))
-                    cl["notes_out"].append("full verification did not finish "
-                                           "within %s; fell back to the screen"
-                                           % fmt_secs(min(budget, left)))
-                    mode = "screen"
+                        if not (slow and not ctx.get("apply")):
+                            raise ClaimError("full verification did not finish within "
+                                             "%s and the array is too narrow to "
+                                             "screen" % fmt_secs(min(budget, left)))
+                        # too slow to check here and too narrow to screen, and not a failure: after
+                        # the merge it is checked exactly in shards (certificate-check.yml), and it
+                        # enters only if that check passes
+                        cl["status"] = "deferred"
+                        cl["notes_out"].append(
+                            "the full check did not finish in the budget and the array is too narrow to "
+                            "screen; after the merge it is checked exactly in shards by "
+                            "certificate-check.yml, and it enters the table only if that check passes")
+                    else:
+                        cl["notes_out"].append("full verification did not finish "
+                                               "within %s; fell back to the screen"
+                                               % fmt_secs(min(budget, left)))
+                        mode = "screen"
             if mode == "screen":
                 wins = screen_windows(k, sha, ctx["windows"], ctx["window"])
                 screen_start = time.monotonic()
