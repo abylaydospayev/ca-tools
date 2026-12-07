@@ -1,0 +1,25 @@
+To: contact@coveringarraytools.org
+Subject: Covering array submission
+
+Copy this into an email, fill in each line, and attach the array files
+(any plain text layout, R's write.table or write.csv output included).
+A file too big to attach can be zipped, or put on Zenodo with the link
+given below.
+
+Name to credit:
+Where you work ("independent" is fine):
+ORCID (optional):
+
+Arrays, one per line, as file name and CA(N; t, k, v):
+
+
+How you built them (the construction or search):
+
+Any array you started from (or "none"):
+
+AI tools used (yes or no):
+
+Links to files too big to attach (optional):
+
+Sending these arrays means they can go in the table under CC BY 4.0,
+like every entry.
