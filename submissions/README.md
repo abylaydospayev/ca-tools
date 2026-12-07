@@ -9,8 +9,13 @@ request, whichever is easier.
 
 **By the form or email.** The submission form at
 https://docs.google.com/forms/d/e/1FAIpQLScR9VKT-RVhKo6Am0VK1ZH_rmKO85-2WV6lZHH9uuwq1sUQeg/viewform
-takes the files and the details below (it needs a Google sign-in). Or
-send the array files to contact@coveringarraytools.org with the name
+takes the files and the details below (it needs a Google sign-in).
+Google notes on the form that the name, email and photo of your Google
+account are saved when you upload files. Only the maintainer sees
+those, and the credit always uses the name you type in the form, never
+your Google name. Or send the array files to
+contact@coveringarraytools.org (the fill-in template
+[EMAIL_TEMPLATE.txt](EMAIL_TEMPLATE.txt) lists what to say) with the name
 to credit and where you work ("independent" is fine), how you built
 them (the construction or search, and any array you started from), and
 whether you used AI tools (just yes or no). Sending them means they can
