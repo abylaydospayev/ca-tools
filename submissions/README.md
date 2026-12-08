@@ -710,6 +710,14 @@ result. Until the result is there the submission waits, and nothing
 of it is entered. An array the shards show is not covering is not
 entered, and the report names the uncovered combination.
 
+Since 2026-12-08 the same holds for a large batch. One submission gets
+about 2 hours of checking in a run (`BATCH_MINUTES` in
+`tools/check_submission.py`, counted from the predicted checking time of
+each array in claims.csv order). The arrays past that are marked
+`deferred` on the pull request without being checked there, and after
+the merge they are checked exactly in shards like a slow array. So a
+big batch does not need to be split into several pull requests.
+
 A screened array can be verified in full later on any machine with
 `ca_verify`. The work can be split over several runs or machines with
 its optional `SHARD/NSHARDS` argument, and `tools/ca_shard_merge.py`
