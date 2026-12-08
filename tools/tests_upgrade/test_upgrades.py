@@ -110,7 +110,11 @@ def make_repo(T):
         with open(cl, "w", encoding="utf-8", newline="") as f:
             f.write(head + cs.manifest_csv_text([[int(r[c]) if c in num else ("" if c == "stored" else r[c])
                                                   for c in r] for r in rows]))
-    os.makedirs(os.path.join(T, "submissions"))
+    # the names of the submission folders, without their files: table/priority.csv dates single arrays of a
+    # submission since 2026-12-01, and priority.py counts a submission only if its folder is there
+    for name in os.listdir(os.path.join(REPO, "submissions")):
+        if os.path.isdir(os.path.join(REPO, "submissions", name)):
+            os.makedirs(os.path.join(T, "submissions", name))
     g = ["git", "-C", T, "-c", "user.name=x", "-c", "user.email=x@x", "-c", "gc.auto=0"]
     subprocess.run(g[:3] + ["init", "-q"], check=True)
     subprocess.run(g + ["add", "table"], check=True)
@@ -432,6 +436,7 @@ def run(keep=None):
     # a SCREENED row whose array is not covering (made by hand, as a faulty screen could leave it),
     # a retracted SCREENED row, and a request over the budget
     cs.FULL_FRACTION = -1.0
+    cs.sharded_after_merge = lambda *a: False    # entered as SCREENED, as above
     S4 = os.path.join(T, "submissions", "scr-more")
     os.makedirs(S4)
     open(os.path.join(S4, "HOW.md"), "w").write("Construction: test array\nBuilt from: nothing\nProgram: this test\n")  # submissions need HOW.md (tools/provenance.py)
@@ -445,7 +450,9 @@ def run(keep=None):
         f.write(claims_line(2, 2, 43, 33, "A6.txt", "Gus Original"))
     rc, _ = quiet(cs.main, [S4, "--table-dir", TD, "--ca-verify", cav, "--threads", "2", "--out", os.path.join(W, "o-s4"),
                             "--apply", "--date", "2026-11-01"])
+    cs.sharded_after_merge = old_sam
     cs.FULL_FRACTION = old_ff
+    check(rc == 0, "two more SCREENED rows made (rc %s)" % rc)
     sha5 = cs.sha256_text(cs.canon_serialize(arr5))
     sha6 = cs.sha256_text(cs.canon_serialize(arr6))
     # the stored file of A5 is replaced by a non-covering array with the same name, and the row and
