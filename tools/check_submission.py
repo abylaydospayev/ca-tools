@@ -538,6 +538,18 @@ def sharded_after_merge(N, t, v, k, threads, budget):
     return ea.deferred(N, t, v, k, threads, budget)
 
 
+def waiting_lines(claims, ctx):
+    """the claims.csv lines of the claims that on main wait for their sharded exact check (the rule of check_claim)"""
+    out = []
+    for cl in claims:
+        d = claim_dims(cl["raw"])
+        if d is None or not (2 <= d[1] <= d[3] and d[2] >= 2 and d[0] >= 1) or scope_problem(*d[1:]):
+            continue                            # check_claim refuses it
+        if cl.get("overflow") or sharded_after_merge(d[0], d[1], d[2], d[3], ctx["threads"], ctx["budget"]):
+            out.append(cl["line"])
+    return out
+
+
 def load_sharded(rdir, slug):
     """The sharded exact checks of this submission's slow claims, decided again from the shard outputs kept
     with the result, with the tools of this commit: {array sha256: (outcome, how)}, for the claims the plan
@@ -2015,6 +2027,19 @@ def main(argv=None):
     over = overflow_indices([claim_dims(cl["raw"]) for cl in claims], ctx["threads"], ctx["budget"])
     for i, cl in enumerate(claims):
         cl["overflow"] = i in over
+    if a.apply and ctx["exact"] is None and claims and not problems and cert_ok:
+        # a claim that must wait for its sharded exact check makes the whole submission wait, so that is
+        # decided before its other arrays are checked (until 2026-12-08 they were all checked first, in every run)
+        lines = waiting_lines(claims, ctx)
+        if lines:
+            report = ("## Covering array submission check: `%s`\n\nNot applied yet: claims.csv line%s %s wait%s for the "
+                      "sharded exact check of certificate-check.yml. Nothing is added and nothing is rejected; the "
+                      "table workflow enters the submission when that result is saved.\n"
+                      % (slug, "" if len(lines) == 1 else "s", ", ".join(map(str, lines)), "s" if len(lines) == 1 else ""))
+            with open(os.path.join(out, "report.md"), "w", encoding="utf-8") as f:
+                f.write(report)
+            print(report)
+            return 4
     for cl in claims:
         print("checking %s ..." % cl["raw"]["file"], file=sys.stderr, flush=True)
         check_claim(cl, ctx, deadline)

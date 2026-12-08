@@ -19,6 +19,11 @@
                                                   a problem (the table-page workflow, so a
                                                   row already on main is still committed;
                                                   consistency.yml keeps it a problem)
+    --no-proofs (with --check)                    do not rebuild construction certificates (the
+                                                  table-page workflow: check_constructions.py has
+                                                  just proved the ones it entered, a pull request
+                                                  that changes the code proves the others, and the
+                                                  nightly job proves them all)
     --full-certificates I/N (with --check)        rebuild the construction certificates of part I
                                                   of N (I = 0 to N-1) and run their proofs again,
                                                   whatever --base says (hours in all; the nightly
@@ -988,7 +993,7 @@ def check_constructions(rows, man, full=False, since=None, part=None):
     whose stamp begins "construction_cert" (the listing's check begins with that stamp), names its
     stored array (if any) as MANIFEST lists it, and, up to CONS_RECHECK_ENTRIES entries, rebuilds
     (tools/construction_cert.py) to that array_sha256, unless since (a CertBase) says that nothing it is
-    rebuilt from has changed, or it is not in the part (i, n) asked for; every VERIFIED row stamped construction_cert has a listing and no family_sha256. Files of the folder that no listing names (the maintainer's
+    rebuilt from has changed, or it is not in the part (i, n) asked for (() for none); every VERIFIED row stamped construction_cert has a listing and no family_sha256. Files of the folder that no listing names (the maintainer's
     certificates of 2026-11-02) are allowed."""
     import hashlib
     stamped = [r for r in rows if r["tier"] == "VERIFIED" and r["verify_stamp"].startswith("construction_cert ")]
@@ -1030,7 +1035,7 @@ def check_constructions(rows, man, full=False, since=None, part=None):
         if c["stored"] and mfile.get(c["stored"]) != c["array_sha256"]:
             problem("%s: the stored array %s is not in %s with that sha256" % (name, c["stored"], MANIFEST))
         if int(c["N"]) * int(c["k"]) <= CONS_RECHECK_ENTRIES and not (since and since.unchanged(c, path)) \
-                and (part is None or number % part[1] == part[0]):
+                and (part is None or (part and number % part[1] == part[0])):
             try:
                 res = construction_cert.run(path, table_dir=os.path.dirname(TABLE),
                                             skip=() if full else CONS_RECHECK_SKIP)
@@ -1729,7 +1734,8 @@ def main():
         part = (int(m.group(1)), int(m.group(2)))
     code = bool(base) and cert_code_changed(base)
     check_constructions(rows, man, full=everything or code,
-                        since=CertBase(base, man) if base and not code and not everything else None, part=part)
+                        since=CertBase(base, man) if base and not code and not everything else None,
+                        part=() if "--no-proofs" in args else part)
     check_builds_on(rows)
     check_lower_bounds(rows)
     check_disputed(rows, man)
