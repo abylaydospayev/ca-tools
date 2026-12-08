@@ -1,0 +1,22 @@
+# programs/cycver.c (cc -O3 -march=native -pthread -o cycver cycver.c), run 2026-12-07 on Linux x86-64, 1 thread, in this folder
+$ ./cycver CA_6076_9_31_2.txt 9 1
+N=6076 t=9 k=31 invariant under the cyclic shift; 650325 of 20160075 t-sets checked (one per rotation class); uncovered pairs 0: COVERING ARRAY
+(3 s; sha256 8b76eaa470a09685a09934a63bedaae267c3122639c256e395c25e1b39f332ff)
+$ ./cycver CA_6272_9_32_2.txt 9 1
+N=6272 t=9 k=32 invariant under the cyclic shift; 876525 of 28048800 t-sets checked (one per rotation class); uncovered pairs 0: COVERING ARRAY
+(3 s; sha256 fb9596528286e1e80ccdcfede328547f0d1b658cbd2f97a9190e777ab1b346b4)
+$ ./cycver CA_6460_9_34_2.txt 9 1
+N=6460 t=9 k=34 invariant under the cyclic shift; 1542684 of 52451256 t-sets checked (one per rotation class); uncovered pairs 0: COVERING ARRAY
+(7 s; sha256 1dc307e3c7aed8e753bb28a58894fb0e425a3e990f2abbffc94443b01a24302a)
+$ ./cycver CA_12876_10_29_2.txt 10 1
+N=12876 t=10 k=29 invariant under the cyclic shift; 690690 of 20030010 t-sets checked (one per rotation class); uncovered pairs 0: COVERING ARRAY
+(5 s; sha256 de639078ec765a53ea9a08fc7cf2e11e48b496db2887cdb2cfa3eb42b1e27fb7)
+$ ./cycver CA_13860_10_30_2.txt 10 1
+N=13860 t=10 k=30 invariant under the cyclic shift; 1001603 of 30045015 t-sets checked (one per rotation class); uncovered pairs 0: COVERING ARRAY
+(8 s; sha256 b948fc818a8e7df2aa7a6a418f4f887b125b32c6c5004548cdbc78378e78aa4e)
+$ ./cycver CA_14260_10_31_2.txt 10 1
+N=14260 t=10 k=31 invariant under the cyclic shift; 1430715 of 44352165 t-sets checked (one per rotation class); uncovered pairs 0: COVERING ARRAY
+(12 s; sha256 149f33aff66e58db2ce3b9827f7344be12c92f67636e7fc86f198d3a726761b9)
+$ ./cycver CA_16100_10_35_2.txt 10 1
+N=16100 t=10 k=35 invariant under the cyclic shift; 5245128 of 183579396 t-sets checked (one per rotation class); uncovered pairs 0: COVERING ARRAY
+(53 s; sha256 9b1cb57ed6040bd8ba1bb63b373e7d81455e77e482804924092c37c9709e4dfa)
