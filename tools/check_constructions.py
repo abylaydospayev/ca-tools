@@ -24,7 +24,11 @@ notes say so. family_sha256 stays empty.
 Usage:
   check_constructions.py SUB --light [--out DIR]    the pull request check (a report)
   check_constructions.py SUB [--apply] [--pr N]     the check on main; --apply enters the rows
-Exit status: 0 every claim passed, 1 otherwise, 2 usage error. Standard library only.
+With --total-budget-minutes (the table workflow) the check stops when that time is used up: nothing is
+applied, the report says "total time budget exhausted", and the exit status is 3; the next run starts
+again. The count of rows that can be made constant (informational) then gets a fair share of the time
+left, never all of it.
+Exit status: 0 every claim passed, 1 otherwise, 2 usage error, 3 out of time. Standard library only.
 """
 import argparse
 import csv
@@ -214,8 +218,12 @@ def check_claim(cl, ctx, tmp):
         else:
             cl["cross_check"] = False
             cl["lines"].append("cross-check by ca_verify not run (predicted %s, or no ca_verify)" % cs.fmt_secs(pred))
-        if cl["stored"]:
-            cl["constant_rows"] = cs.run_constant_rows(ctx["constant_rows"], out_path, v, ctx["cr_budget"])
+        cr_budget = ctx["cr_budget"]
+        if ctx.get("deadline") is not None:
+            # a fair share of the time left, so this informational count never uses up the run
+            cr_budget = min(cr_budget, max(0.0, ctx["deadline"] - time.monotonic()) / (2 * ctx["claims_left"]))
+        if cl["stored"] and cr_budget > 1:
+            cl["constant_rows"] = cs.run_constant_rows(ctx["constant_rows"], out_path, v, cr_budget)
         else:
             cl["constant_rows"] = None
         cl["passed"] = True
@@ -285,7 +293,8 @@ def report(ctx, claims, ok, problems):
     for p in problems:
         L.append("- **%s**" % cs.md_cell(p))
     for i, c in enumerate(claims, 1):
-        L.append("**%d. %s** (%s)" % (i, cs.md_cell(c["raw"].get("file", "")), "PASS" if c.get("passed") else "FAIL"))
+        L.append("**%d. %s** (%s)" % (i, cs.md_cell(c["raw"].get("file", "")), "PASS" if c.get("passed") else
+                                                         "not checked, out of time" if "passed" not in c else "FAIL"))
         L.append("")
         if (c["raw"].get("construction") or "").strip():
             L.append("- construction: %s" % cs.md_cell(c["raw"]["construction"].strip()))
@@ -371,7 +380,11 @@ def main(argv=None):
     ap.add_argument("--pr", default=None)
     ap.add_argument("--date", default=None)
     ap.add_argument("--constant-rows-minutes", type=float, default=10.0)
+    ap.add_argument("--total-budget-minutes", type=float, default=None,
+                    help="time for the whole submission (the table workflow's run clock); when it is used up the "
+                         "rest is not checked, nothing is applied, and the exit status is 3")
     a = ap.parse_args(argv)
+    deadline = (time.monotonic() + 60.0 * a.total_budget_minutes) if a.total_budget_minutes is not None else None
     sub = os.path.abspath(a.submission.rstrip("/"))
     slug = os.path.basename(sub)
     if not cs.SAFE_NAME.match(slug):
@@ -387,6 +400,7 @@ def main(argv=None):
                table_sha={r["array_sha256"] for r in rows if r.get("array_sha256")},
                seen_sha={}, seen_file=set(), threads=max(1, min(64, a.threads)), ca_verify=cav,
                constant_rows=cs.constant_rows_binary(), cr_budget=a.constant_rows_minutes * 60.0,
+               deadline=deadline, claims_left=1,
                date=a.date or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"),
                snapshot_id=("pr-%s" % a.pr) if a.pr and a.pr != "main" else slug, tool=tool_hash(), taken=taken)
     problems, claims = [], []
@@ -401,10 +415,18 @@ def main(argv=None):
         claims = read_claims(sub)
     except ConError as e:
         problems.append(str(e))
+    out_of_time = False
     with tempfile.TemporaryDirectory(prefix="cacon-") as tmp:
-        for cl in claims:
+        for i, cl in enumerate(claims):
+            if deadline is not None and time.monotonic() >= deadline:
+                # not a failure of the submission: the next run of the table workflow checks it again
+                out_of_time = True
+                problems.append("total time budget exhausted after %d of %d claims; nothing is applied, and the "
+                                "next run checks the submission again" % (i, len(claims)))
+                break
+            ctx["claims_left"] = len(claims) - i
             check_claim(cl, ctx, tmp)
-        ok = bool(claims) and not problems and all(c["passed"] for c in claims)
+        ok = bool(claims) and not problems and all(c.get("passed") for c in claims)
         applied = None
         if ok and a.apply and not a.light:
             try:
@@ -427,7 +449,7 @@ def main(argv=None):
                        claims=[dict(file=c["raw"].get("file"), passed=c.get("passed"), sha256=c.get("sha256"),
                                     reasons=c.get("reasons")) for c in claims]), f, indent=1)
     print(text)
-    return 0 if ok else 1
+    return 3 if out_of_time else 0 if ok else 1
 
 
 if __name__ == "__main__":

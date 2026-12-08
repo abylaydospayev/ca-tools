@@ -93,9 +93,14 @@ def run(keep=None):
     tu.write_rows(os.path.join(S0b, "S2.txt"), scr2)
     open(os.path.join(S0b, "claims.csv"), "w").write(",".join(cs.CLAIMS_HEADER) + "\n" +
                                                      tu.claims_line(3, 2, 31, 100, "S2.txt", "Ann Seed"))
+    # entered as SCREENED the way such rows entered before 2026-12-07 (since then an array too slow to check in
+    # full on main waits for the sharded exact check instead); the table still holds such rows
     cs.FULL_FRACTION = -1.0
+    old_sam = cs.sharded_after_merge
+    cs.sharded_after_merge = lambda *a: False
     rc, _ = quiet(cs.main, [S0b, "--table-dir", TD, "--ca-verify", cav, "--threads", "2", "--out", os.path.join(W, "o0b"),
                             "--apply", "--date", "2026-11-01"])
+    cs.sharded_after_merge = old_sam
     cs.FULL_FRACTION = old_ff
     sha_s2 = cs.sha256_text(cs.canon_serialize(scr2))
     check(rc == 0 and [r["tier"] for r in table_rows(T) if r["array_sha256"] == sha_s2] == ["SCREENED"],
@@ -216,10 +221,18 @@ def run(keep=None):
     shutil.copyfile(os.path.join(tmpd, "d2.json"), os.path.join(d, "d2.json"))
     open(os.path.join(d, "constructions.csv"), "w").write(",".join(ccn.HEADER) + "\n" +
                                                           con_line(2, 2, 7, r2["N"], "d2.json", "Eve Big", "derived array", "fuse-ckrs2010"))
+    # out of time (the table workflow's run clock): nothing checked or entered, exit 3, the next run tries again
+    nrows = len(table_rows(T))
+    rc, out = quiet(ccn.main, [d, "--table-dir", TD, "--ca-verify", cav, "--out", os.path.join(W, "late"), "--apply",
+                               "--total-budget-minutes", "0"])
+    rep = open(os.path.join(W, "late", "report.md"), encoding="utf-8").read()
+    check(rc == 3 and "total time budget exhausted" in rep and "not checked, out of time" in rep
+          and len(table_rows(T)) == nrows, "out of time: exit 3, the report says so, nothing entered")
     old = ccn.STORE_MAX_BYTES
     ccn.STORE_MAX_BYTES = 100
     nman = len(list(csv.DictReader(open(os.path.join(TD, "MANIFEST.csv"), newline=""))))
-    rc, out = quiet(ccn.main, [d, "--table-dir", TD, "--ca-verify", cav, "--out", os.path.join(W, "big"), "--apply"])
+    rc, out = quiet(ccn.main, [d, "--table-dir", TD, "--ca-verify", cav, "--out", os.path.join(W, "big"), "--apply",
+                               "--total-budget-minutes", "60"])
     ccn.STORE_MAX_BYTES = old
     last = table_rows(T)[-1]
     check(rc == 0 and last["array_sha256"] == r2["sha256"] and "not stored" in last["notes"]
