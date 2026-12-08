@@ -208,6 +208,10 @@ def run(keep=None):
     # --- SCREENED entries made by the real routes -----------------------------------------------
     old_ff = cs.FULL_FRACTION
     cs.FULL_FRACTION = -1.0                      # every array with more than 30 columns is screened
+    # a claims.csv array enters SCREENED the way such rows entered before 2026-12-07 (since then a slow array
+    # waits on main for its sharded exact check); the table still holds such rows, and they are what is upgraded
+    old_sam = cs.sharded_after_merge
+    cs.sharded_after_merge = lambda *a: False
     S1 = os.path.join(T, "submissions", "scr-array")
     os.makedirs(S1)
     open(os.path.join(S1, "HOW.md"), "w").write("Construction: test array\nBuilt from: nothing\nProgram: this test\n")  # submissions need HOW.md (tools/provenance.py)
@@ -256,6 +260,7 @@ def run(keep=None):
                               "--exact-result", os.path.join(W, "dep-res")])
     check(rc == 0, "external.csv deposit over the sharded budget screened and applied (rc %s)" % rc)
     cs.FULL_FRACTION = old_ff
+    cs.sharded_after_merge = old_sam
     # a CPHF family planned over the budget, so screened
     S3 = os.path.join(T, "submissions", "scr-family")
     os.makedirs(S3)
