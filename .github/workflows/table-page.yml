@@ -108,7 +108,6 @@ jobs:
           [ -n "$slugs" ] || { echo "Every merged submission is in the table."; exit 0; }
           echo "Not yet in the table:$slugs"
           cc -O3 -pthread -o ca_verify ca_verify.c
-          cc -O2 -o tools/constant_rows tools/constant_rows.c
           stamp=$(git rev-parse --short HEAD)
           start=$RUN_START
           # results of certificate-check.yml: the sharded exact checks of arrays too slow for the budget per
@@ -191,7 +190,7 @@ jobs:
               gh pr comment "$pr" --repo "$GITHUB_REPOSITORY" --body-file c.md || true
             fi
           done
-          rm -rf ca_verify tools/constant_rows c.md clres cl_runs.txt
+          rm -rf ca_verify c.md clres cl_runs.txt
       - name: Add the arrays of merged external submissions (deposits) not yet in the table
         # submissions/<slug>/external.csv names arrays kept in a public deposit (submissions/README.md,
         # "Arrays above 50 MiB"). The pull request check only says that they will be checked. Here, on
@@ -418,7 +417,6 @@ jobs:
           [ -n "$slugs" ] || { echo "Every merged construction submission is in the table."; exit 0; }
           echo "Construction submissions not yet in the table:$slugs"
           cc -O3 -pthread -o ca_verify ca_verify.c
-          cc -O2 -o tools/constant_rows tools/constant_rows.c
           stamp=$(git rev-parse --short HEAD)
           for slug in $slugs; do
             left=$(( TOTAL_BUDGET_MINUTES - ($(date +%s) - RUN_START) / 60 ))
@@ -457,7 +455,7 @@ jobs:
               gh pr comment "$pr" --repo "$GITHUB_REPOSITORY" --body-file c.md || true
             fi
           done
-          rm -f ca_verify tools/constant_rows c.md
+          rm -f ca_verify c.md
       - name: Regenerate table/derived.csv (sizes that follow by published constructions)
         run: python3 tools/derive_table.py
       - name: Record the priority dates of submissions named by rows (table/priority.csv)

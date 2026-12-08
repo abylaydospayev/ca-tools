@@ -1319,15 +1319,15 @@ def check_claim(cl, ctx, deadline):
 
 
 # ---------------------------------------------------------------------------
-# Constant rows (tools/constant_rows.c, the computation of cafast::maxconstant_c)
+# Constant rows (tools/constant_rows_fast.c: the count of cafast::maxconstant_c)
 # ---------------------------------------------------------------------------
 
 def constant_rows_binary():
-    """Path of the constant_rows program, built from tools/constant_rows.c
+    """Path of the constant_rows_fast program, built from tools/constant_rows_fast.c
     next to it if it is missing or older than the source. None if no C
     compiler is available."""
-    src = os.path.join(REPO, "tools", "constant_rows.c")
-    exe = os.path.join(REPO, "tools", "constant_rows")
+    src = os.path.join(REPO, "tools", "constant_rows_fast.c")
+    exe = os.path.join(REPO, "tools", "constant_rows_fast")
     if not os.path.isfile(src):
         return None
     if (not os.path.isfile(exe) or os.path.getmtime(exe) < os.path.getmtime(src)):
@@ -1358,16 +1358,19 @@ def _limit_memory():
 def run_constant_rows(exe, path, v, timeout):
     """Returns the number of rows that can be made constant, or None when
     the program is unavailable, fails (for example at its memory limit,
-    CONSTANT_ROWS_MAX_BYTES), or runs out of its time budget."""
+    CONSTANT_ROWS_MAX_BYTES), or does not finish its search in the time budget
+    (it then knows only a lower bound). Until 2026-12-08 this was tools/constant_rows.c, which
+    on many arrays used up the 10 minutes it had and gave nothing, where constant_rows_fast
+    finishes in a second: the check of a submission took hours, nearly all of them here."""
     if exe is None:
         return None
     try:
-        p = subprocess.run([exe, path, str(v)], stdout=subprocess.PIPE,
+        p = subprocess.run([exe, path, str(v), "%.0f" % max(1.0, timeout)], stdout=subprocess.PIPE,
                            stderr=subprocess.PIPE, universal_newlines=True,
-                           timeout=max(1.0, timeout), preexec_fn=_limit_memory)
+                           timeout=max(1.0, timeout) + 30.0, preexec_fn=_limit_memory)
     except subprocess.TimeoutExpired:
         return None
-    m = re.match(r"constant_rows (\d+) of", p.stdout)
+    m = re.match(r"constant_rows (\d+) of .*, basis exact$", p.stdout.split("\n", 1)[0])
     return int(m.group(1)) if (p.returncode == 0 and m) else None
 
 
@@ -1838,9 +1841,9 @@ def main(argv=None):
                     help="deprecated. Also screen when C(k,t)*v^t exceeds this (default 0, "
                          "off). The decision is by predicted time (FULL_FRACTION)")
     ap.add_argument("--screen-windows", type=int, default=20)
-    ap.add_argument("--constant-rows-minutes", type=float, default=10.0,
+    ap.add_argument("--constant-rows-minutes", type=float, default=0.34,
                     help="time budget for the constant rows count per array "
-                         "(default 10; left empty when exceeded)")
+                         "(default 0.34, 20 seconds; left empty when exceeded)")
     ap.add_argument("--screen-width", type=int, default=30)
     ap.add_argument("--out", default=None, help="output directory "
                     "(default ./check-<slug>)")

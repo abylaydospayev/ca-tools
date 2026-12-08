@@ -840,8 +840,8 @@ github-actions`, the entry date, and notes that state the credit, the
 comparison with the previous best and its source, the submission
 slug, and your notes. The MANIFEST row also records the array's
 constant rows, the largest number of rows that symbol permutations
-within columns make constant, computed by `tools/constant_rows.c`
-(the computation of `cafast::maxconstant_c`); the report states it.
+within columns make constant, computed by `tools/constant_rows_fast.c`
+(the count of `cafast::maxconstant_c`); the report states it.
 The canonical file is named `CA_N_t_k_v.txt`; an array larger than
 1 MiB as text stays in your folder ("Size limits"). If that name is already taken
 by a different array, the first eight hex digits of the hash are

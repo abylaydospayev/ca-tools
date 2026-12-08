@@ -379,7 +379,7 @@ def main(argv=None):
     ap.add_argument("--out", default=None)
     ap.add_argument("--pr", default=None)
     ap.add_argument("--date", default=None)
-    ap.add_argument("--constant-rows-minutes", type=float, default=10.0)
+    ap.add_argument("--constant-rows-minutes", type=float, default=0.34)
     ap.add_argument("--total-budget-minutes", type=float, default=None,
                     help="time for the whole submission (the table workflow's run clock); when it is used up the "
                          "rest is not checked, nothing is applied, and the exit status is 3")
