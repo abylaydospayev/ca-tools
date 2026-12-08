@@ -9,6 +9,12 @@ by a link to where it is described. Examples:
     new https://arxiv.org/abs/2601.01234
     new https://github.com/someone/repo;fuse-ckrs2010
 
+An array built from another array rests on that array's methods too. When one of them is its author's
+own ('new' and a link), the later row carries it as the word from and the same link, since it is not
+new there:
+
+    tabu-n2004;from https://github.com/someone/repo
+
 references.csv has the columns id, keywords, reference, doi. keywords is a
 case-insensitive regular expression that matches the usual names of the
 method, used to suggest ids from a construction text. Standard library only.
@@ -55,7 +61,12 @@ def parse(value, refs):
         part = part.strip()
         if not part:
             continue
-        if part == "new" or part.startswith("new "):
+        if part == "from" or part.startswith("from "):
+            # a method of the starting array's author (carried() lists these)
+            if not LINK_RE.match(part[4:].strip()):
+                errors.append("'from' must be followed by the link of the starting array's method "
+                              "(https://..., doi:... or arXiv:...), got %r" % part)
+        elif part == "new" or part.startswith("new "):
             link = part[3:].strip()
             if not LINK_RE.match(link):
                 errors.append("'new' must be followed by a link to where the method is "
@@ -71,10 +82,29 @@ def parse(value, refs):
         else:
             errors.append(Unknown("%r is neither an id from table/references.csv nor 'new' "
                                   "with a link" % part))
-    if not ids and not links and not errors:
+    if not ids and not links and not errors and not carried(value):
         errors.append("builds_on is empty: list the ids of the methods used, from "
                       "table/references.csv, or write 'new' and a link")
     return ids, links, errors
+
+
+def carried(value):
+    """The links given after 'from': methods of a starting array's author, in order, once each."""
+    out = []
+    for part in (value or "").split(";"):
+        part = part.strip()
+        if part.startswith("from ") and part[5:].strip() not in out:
+            out.append(part[5:].strip())
+    return out
+
+
+def url(link):
+    """The web address of a link given after 'new' or 'from'."""
+    if link.startswith("doi:"):
+        return "https://doi.org/" + link[4:]
+    if link.startswith("arXiv:"):
+        return "https://arxiv.org/abs/" + link[6:]
+    return link
 
 
 def suggest(text, refs):
@@ -115,9 +145,12 @@ DOI_RE = re.compile(r"10\.\d{4,9}/[^\s,;()\"<>]+", re.I)
 
 
 def from_start(text, refs, rows, me=None):
-    """The ids a named starting array carries: for every CA(N; t, k, v) in text that is a row of the table
-    (other than the claim itself, me = (N, t, k, v)), the ids its row builds on and the reference whose DOI
-    its source names (its deposit or paper). Sources (SOURCE_IDS) are left out."""
+    """What a named starting array carries: for every CA(N; t, k, v) in text that is a row of the table
+    (other than the claim itself, me = (N, t, k, v)), the ids its row builds on, the reference whose DOI
+    its source names (its deposit or paper), and its author's own methods ('new <link>' or 'from <link>'
+    there) as 'from <link>', or as the reference id when the link is the DOI of one. Sources (SOURCE_IDS)
+    are left out. Where the table holds an array of that size, a CITED row of the same size gives nothing:
+    the array on file is not assumed to be the one that reached the cited size (CONVENTIONS section 9)."""
     if not rows:
         return []
     by_doi = {}
@@ -129,14 +162,22 @@ def from_start(text, refs, rows, me=None):
         if me and key == tuple(int(x) for x in me):
             continue
         N, t, k, v = key
+        same = []
         for r in rows:
             try:
-                if (int(r["N"]), int(r["t"]), int(r["k"]), int(r["v"])) != (N, t, k, v):
-                    continue
+                if (int(r["N"]), int(r["t"]), int(r["k"]), int(r["v"])) == (N, t, k, v):
+                    same.append(r)
             except (KeyError, ValueError):
                 continue
+        for r in [x for x in same if x.get("tier") != "CITED"] or same:
             for x in (r.get("builds_on") or "").split(";"):
                 x = x.strip()
+                m = re.match(r"(?:new|from) (\S+)$", x)
+                if m:
+                    d = DOI_RE.search(m.group(1))
+                    x = (by_doi.get(d.group(0).lower().rstrip(".")) if d else None) or "from " + m.group(1)
+                    if x.startswith("from ") and x not in out:
+                        out.append(x)
                 if x in refs and x not in SOURCE_IDS and x not in out:
                     out.append(x)
             src = (r.get("source_detail") or "") + " " + (r.get("snapshot_id") or "")
@@ -192,10 +233,13 @@ def check(value, construction, refs, rows=None, text=None, me=None, slug=None, c
         ids += named
         warnings.append("added %s: the construction text names %s"
                         % (", ".join(named), "this method" if len(named) == 1 else "these methods"))
-    start = [s for s in from_start(text if text is not None else construction, refs, rows, me) if s not in ids]
+    own = carried(value)
+    start = [s for s in from_start(text if text is not None else construction, refs, rows, me)
+             if s not in ids and s[5:] not in links + own]
     if start:
-        ids += start
+        ids += [s for s in start if s in refs]
+        own += [s[5:] for s in start if s not in refs]
         warnings.append("added %s: carried by the starting array the submission names (its methods and source)"
                         % ", ".join(start))
-    norm = ";".join(ids + ["new " + l for l in links])
+    norm = ";".join(ids + ["new " + l for l in links] + ["from " + l for l in own])
     return norm, errors, warnings, links

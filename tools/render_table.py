@@ -269,13 +269,15 @@ def builds_on_html(r):
             REFS_USED.add(part)
             out.append('<a href=#r%d>%s</a>' % (list(REFS).index(part) + 1,
                                                 html.escape(ref_label(part))))
-        elif part.startswith("new "):
-            link = part[4:].strip()
+        elif part.startswith("new ") or part.startswith("from "):
+            kind, link = part.split(" ", 1)
+            link = link.strip()
             url = link if link.startswith("http") else (
                 "https://doi.org/" + link[4:] if link.startswith("doi:") else
                 "https://arxiv.org/abs/" + link[6:] if link.startswith("arXiv:") else "")
-            out.append('<a href="%s">new method</a>' % html.escape(url) if url
-                       else "new method (%s)" % html.escape(link))
+            label = "new method" if kind == "new" else "method of the starting array"
+            out.append('<a href="%s">%s</a>' % (html.escape(url), label) if url
+                       else "%s (%s)" % (label, html.escape(link)))
     return ", ".join(out)
 
 
@@ -411,8 +413,9 @@ LEGEND = [
      "is this project's own says so"),
     ("builds_on", "the published work the entry's construction rests on: ids of "
      "<a href=\"%s/blob/main/table/references.csv\">table/references.csv</a>, shown on this page "
-     "as author-year links to the list at the foot of the page, and 'new' with a link for a "
-     "method of the submitter's own. Empty where the source of a construction is not known; "
+     "as author-year links to the list at the foot of the page, 'new' with a link for a "
+     "method of the submitter's own, and 'from' with a link for the own method of the author of "
+     "the array it was built from. Empty where the source of a construction is not known; "
      "never guessed" % REPO_URL),
     ("lb, lb_evidence", "reserved for lower-bound evidence, empty in every row so far"),
     ("construction", "the construction or search that produced the entry, in a researcher's "

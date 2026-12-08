@@ -39,7 +39,9 @@ line in the change log at the end.
 - Label code: a parameter code inside one of Colbourn's labels, such as T, S, Arc, c, Trin or +p in
   "Power N-CT 5^3T2".
 - builds_on: the published work a row rests on, as ids from `table/references.csv`, separated by
-  semicolons. The only construction field a program can read without parsing text.
+  semicolons, with `new` and a link for a method of the row's author, and `from` and a link for a method of
+  the author of an array it was built from. The only construction field a program can read without
+  parsing text.
 - Constant rows of an array: the largest number of its rows that can be made constant by permuting
   symbols within columns, each symbol counted once (at most v).
 - Size rule: one construction's rule for the size of its result as a function of its ingredients'
