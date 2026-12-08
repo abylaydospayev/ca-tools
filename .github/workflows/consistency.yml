@@ -1,4 +1,4 @@
-# On every pull request and on pushes to branches other than main: check
+# On every pull request: check
 # that the table, the MANIFEST, the array files and the documents agree,
 # and that every array file re-hashes to its MANIFEST entry. The generated
 # counts in table/README.md are refreshed after merge, so they are not
@@ -8,8 +8,6 @@ name: Consistency
 
 on:
   pull_request:
-  push:
-    branches-ignore: [main]
 
 permissions:
   contents: read

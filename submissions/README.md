@@ -77,7 +77,7 @@ a rule the check enforces or a reason a pull request is sent back.
   table array you started from. Write `new` only for a method that is
   truly new. If you don't know the ids, describe the method in words
   and the maintainer fills them in.
-- Arrays over 1 MiB are stored in `table/arrays/` gzipped
+- Some arrays over 1 MiB are stored in `table/arrays/` gzipped
   (`CA_N_t_k_v.txt.gz`). If your recipe starts from one, name the
   `.gz` file and say to unzip it first (`gunzip -c table/arrays/<file>.gz > <file>`).
 - Don't start from or include the arrays withdrawn from the table
@@ -373,11 +373,12 @@ any claim is checked. The report states the size. The file is
 submitted as plain text. The check does not read a compressed file.
 
 The limits come from storage. GitHub refuses any file over 100 MiB,
-warns above 50 MiB, and recommends keeping a repository under 1 GB,
-and the table keeps a copy of every accepted array. Since 2026-11-01
-an accepted array larger than 1 MiB as text is stored in `table/arrays/`
-compressed with gzip (`CA_N_t_k_v.txt.gz`, rule in `../table/README.md`),
-and its hash stays the hash of the text. This changes nothing for the
+warns above 50 MiB, and recommends keeping a repository under 1 GB.
+Since 2026-12-08 an accepted array larger than 1 MiB as text is read
+from your submission folder (`../table/EXTERNAL.csv` names the file)
+and not stored a second time; from 2026-11-01 until then it was stored
+in `table/arrays/` compressed with gzip (`CA_N_t_k_v.txt.gz`). Its hash
+is the hash of the text. This changes nothing for the
 submitter, whose limit is still 50 MiB of plain text. For scale, the
 largest arrays stored as plain text, CA(1078; 2, 8000, 19) and
 Bergeron's CA(20216; 3, 401, 19) and its two neighbors, entered before
@@ -839,10 +840,10 @@ github-actions`, the entry date, and notes that state the credit, the
 comparison with the previous best and its source, the submission
 slug, and your notes. The MANIFEST row also records the array's
 constant rows, the largest number of rows that symbol permutations
-within columns make constant, computed by `tools/constant_rows.c`
-(the computation of `cafast::maxconstant_c`); the report states it.
-The canonical file is named `CA_N_t_k_v.txt`, or `CA_N_t_k_v.txt.gz`
-when it is larger than 1 MiB as text. If that name is already taken
+within columns make constant, computed by `tools/constant_rows_fast.c`
+(the count of `cafast::maxconstant_c`); the report states it.
+The canonical file is named `CA_N_t_k_v.txt`; an array larger than
+1 MiB as text stays in your folder ("Size limits"). If that name is already taken
 by a different array, the first eight hex digits of the hash are
 appended, as in `CA_9_2_4_3_9133df95.txt`.
 

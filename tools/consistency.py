@@ -19,6 +19,15 @@
                                                   a problem (the table-page workflow, so a
                                                   row already on main is still committed;
                                                   consistency.yml keeps it a problem)
+    --no-proofs (with --check)                    do not rebuild construction certificates (the
+                                                  table-page workflow: check_constructions.py has
+                                                  just proved the ones it entered, a pull request
+                                                  that changes the code proves the others, and the
+                                                  nightly job proves them all)
+    --full-certificates I/N (with --check)        rebuild the construction certificates of part I
+                                                  of N (I = 0 to N-1) and run their proofs again,
+                                                  whatever --base says (hours in all; the nightly
+                                                  job of tests.yml runs every part)
 
 Run from the repository root. Standard library only. The array files are
 re-hashed by `tools/check_submission.py --selftest`, which the workflows run
@@ -38,6 +47,7 @@ import bisect
 import collections
 import math
 import csv
+import hashlib
 import os
 import re
 import subprocess
@@ -99,7 +109,7 @@ FROZEN = ["t", "v", "k", "N", "tier", "source_id", "source_detail", "snapshot_id
 CERT_STAMPS = ("repcheck ", "repcheck_pp ", "cphfcheck ")
 MAX_FILE_BYTES = 50 * 1024 * 1024        # one array or certificate file
 GZIP_ABOVE = int(os.environ.get("CA_GZIP_ABOVE", 1024 * 1024))  # a stored array above this size is gzip-compressed (check_submission.GZIP_ABOVE)
-MAX_STORE_BYTES = 800 * 1000 * 1000      # table/arrays and table/certificates together
+MAX_STORE_BYTES = 800 * 1000 * 1000      # what table/arrays and table/certificates add to submissions/
 SOURCES = {"S1", "S4", "S5", "S6", "S7", "S8"}
 BASELINE_ROWS = 13641
 BASELINE_SNAPSHOT = "colbourn-2024-11-ug"
@@ -631,18 +641,43 @@ def check_upgrades(rows):
     return n
 
 
+_SHA = {}
+
+
+def file_sha(path):
+    if path not in _SHA:
+        _SHA[path] = hashlib.sha256(open(path, "rb").read()).hexdigest()
+    return _SHA[path]
+
+
+def submission_files():
+    """{size in bytes: paths} of the files under submissions/"""
+    out = collections.defaultdict(list)
+    for d, _, names in os.walk("submissions"):
+        for n in names:
+            p = os.path.join(d, n)
+            if os.path.isfile(p) and not os.path.islink(p):
+                out[os.path.getsize(p)].append(p)
+    return out
+
+
 def check_sizes():
-    """No stored array or certificate file above MAX_FILE_BYTES, and the store as a
-    whole under MAX_STORE_BYTES (GitHub refuses files over 100 MB and slows down
-    well before 1 GB; larger arrays go to the Zenodo release archive)."""
-    total = 0
+    """No stored array or certificate file above MAX_FILE_BYTES, and what the store adds to the
+    repository under MAX_STORE_BYTES (GitHub refuses files over 100 MB and slows down
+    well before 1 GB; larger arrays go to the Zenodo release archive). A stored file whose bytes are
+    those of a file under submissions/ adds nothing: git keeps one copy of the same content."""
+    total, shared = 0, 0
+    same = submission_files()
     for d in (ARRAYS, CERTS):
         for name in sorted(os.listdir(d)):
             path = os.path.join(d, name)
             if not os.path.isfile(path):
                 continue
             size = os.path.getsize(path)
-            total += size
+            if size in same and file_sha(path) in {file_sha(p) for p in same[size]}:
+                shared += size
+            else:
+                total += size
             if size > MAX_FILE_BYTES:
                 problem("%s is %.1f MiB; files above %d MiB go to the release archive, not the repository"
                         % (path, size / 1048576, MAX_FILE_BYTES // 1048576))
@@ -650,9 +685,9 @@ def check_sizes():
                 problem("%s is %.1f MiB of plain text; arrays above 1 MiB are stored gzip-compressed (.txt.gz, "
                         "check_submission.write_array) and named so in MANIFEST.csv" % (path, size / 1048576))
     if total > MAX_STORE_BYTES:
-        problem("%s and %s hold %.0f MB together, above the limit of %d MB; move the largest arrays "
-                "to the release archive" % (ARRAYS, CERTS, total / 1e6, MAX_STORE_BYTES // 1000000))
-    return total
+        problem("%s and %s add %.0f MB to the repository, above the limit of %d MB; move the largest "
+                "arrays to the release archive" % (ARRAYS, CERTS, total / 1e6, MAX_STORE_BYTES // 1000000))
+    return total, shared
 
 
 def family_fill_ok(a, b):
@@ -905,7 +940,12 @@ def check_cphf_families(rows):
 
 def cert_code_changed(base):
     """True when tools/construction_cert.py or ca_verify.c differs between git revision base and the working tree,
-    or when that cannot be told"""
+    or when that cannot be told. base is a revision of the repository whose table is checked. When that is not the
+    repository of this code (the tests check a copy of the table in a repository of its own) base says nothing about
+    the code, so it is not a change: until 2026-12-08 it counted as one, and the tests repeated every proof at every
+    call."""
+    if os.path.realpath(os.getcwd()) != os.path.realpath(CERT_REPO):
+        return False
     try:
         r = subprocess.run(["git", "diff", "--quiet", base, "--"] + [os.path.join(CERT_REPO, f) for f in CERT_CODE],
                            cwd=CERT_REPO, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -914,14 +954,46 @@ def cert_code_changed(base):
         return True
 
 
-def check_constructions(rows, man, full=False):
+class CertBase:
+    """What a construction certificate is rebuilt from, at git revision base: its line of CONSTRUCTIONS.csv, the
+    files of its folder and the stored arrays it names. A certificate all of whose inputs are as they were at base
+    rebuilds to what it rebuilt to there, so it is not rebuilt again (the nightly job rebuilds them all)."""
+
+    def __init__(self, base, man):
+        def git(*args):
+            return subprocess.run(["git"] + list(args), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  check=True).stdout.decode("utf-8")
+        self.ok = False
+        try:
+            lst = list(csv.DictReader(git("show", "%s:%s" % (base, CONS_LIST)).splitlines()))
+            old = list(csv.DictReader(git("show", "%s:%s" % (base, MANIFEST)).splitlines()))
+            changed = git("diff", "--name-only", "-z", base, "--", CONS).split("\0")
+        except (subprocess.CalledProcessError, OSError):
+            return
+        self.lines = {tuple(sorted(c.items())) for c in lst}
+        self.arrays = {m["sha256"] for m in old} ^ {m["sha256"] for m in man}      # stored or removed since base
+        self.folders = {os.path.dirname(f) for f in changed if f and os.path.relpath(f, CONS) != "CONSTRUCTIONS.csv"}
+        self.ok = True
+
+    def unchanged(self, c, path):
+        if not self.ok or tuple(sorted(c.items())) not in self.lines:
+            return False
+        if c["construction"].startswith("roux"):      # its ingredients are rebuilt by what the frame says
+            return False
+        if os.path.dirname(path) in self.folders:
+            return False
+        with open(path, encoding="utf-8") as f:
+            return not (set(re.findall(r"[0-9a-f]{64}", f.read())) & self.arrays)
+
+
+def check_constructions(rows, man, full=False, since=None, part=None):
     """Construction certificates entered through a submission (constructions.csv, since 2026-11-02):
     every listing of table/constructions/CONSTRUCTIONS.csv names a certificate file there with the
     listed sha256, belongs to exactly one VERIFIED row with the same t, v, k, N and array_sha256
     whose stamp begins "construction_cert" (the listing's check begins with that stamp), names its
     stored array (if any) as MANIFEST lists it, and, up to CONS_RECHECK_ENTRIES entries, rebuilds
-    (tools/construction_cert.py) to that array_sha256; every VERIFIED row stamped construction_cert
-    has a listing and no family_sha256. Files of the folder that no listing names (the maintainer's
+    (tools/construction_cert.py) to that array_sha256, unless since (a CertBase) says that nothing it is
+    rebuilt from has changed, or it is not in the part (i, n) asked for (() for none); every VERIFIED row stamped construction_cert has a listing and no family_sha256. Files of the folder that no listing names (the maintainer's
     certificates of 2026-11-02) are allowed."""
     import hashlib
     stamped = [r for r in rows if r["tier"] == "VERIFIED" and r["verify_stamp"].startswith("construction_cert ")]
@@ -941,7 +1013,7 @@ def check_constructions(rows, man, full=False):
     import construction_cert
     mfile = {m["file"]: m["sha256"] for m in man}
     seen = collections.Counter((c["t"], c["v"], c["k"], c["N"], c["array_sha256"]) for c in lst)
-    for c in lst:
+    for number, c in enumerate(lst):
         key = (c["t"], c["v"], c["k"], c["N"], c["array_sha256"])
         name = "%s: %s" % (CONS_LIST, c["file"])
         if seen[key] > 1:
@@ -962,7 +1034,8 @@ def check_constructions(rows, man, full=False):
             problem("%s: the check %r does not start with the row's stamp" % (name, c["check"][:40]))
         if c["stored"] and mfile.get(c["stored"]) != c["array_sha256"]:
             problem("%s: the stored array %s is not in %s with that sha256" % (name, c["stored"], MANIFEST))
-        if int(c["N"]) * int(c["k"]) <= CONS_RECHECK_ENTRIES:
+        if int(c["N"]) * int(c["k"]) <= CONS_RECHECK_ENTRIES and not (since and since.unchanged(c, path)) \
+                and (part is None or (part and number % part[1] == part[0])):
             try:
                 res = construction_cert.run(path, table_dir=os.path.dirname(TABLE),
                                             skip=() if full else CONS_RECHECK_SKIP)
@@ -1652,7 +1725,17 @@ def main():
     check_certificates(rows)
     check_cphf_families(rows)
     base = args[args.index("--base") + 1] if "--base" in args and args.index("--base") + 1 < len(args) else None
-    check_constructions(rows, man, full=bool(base) and cert_code_changed(base))
+    everything = "--full-certificates" in args
+    part = None
+    if everything:
+        m = re.match(r"^(\d+)/(\d+)$", (args[args.index("--full-certificates") + 1:] or [""])[0])
+        if not m or int(m.group(1)) >= int(m.group(2)):
+            sys.exit("--full-certificates needs I/N with I from 0 to N-1")
+        part = (int(m.group(1)), int(m.group(2)))
+    code = bool(base) and cert_code_changed(base)
+    check_constructions(rows, man, full=everything or code,
+                        since=CertBase(base, man) if base and not code and not everything else None,
+                        part=() if "--no-proofs" in args else part)
     check_builds_on(rows)
     check_lower_bounds(rows)
     check_disputed(rows, man)
@@ -1661,7 +1744,7 @@ def main():
     check_upgrades(rows)
     for p in correct_credit.check_log(rows, os.path.dirname(TABLE)):
         problem(p)
-    store = check_sizes()
+    store, shared = check_sizes()
     check_links()
     if "--base" in args:
         i = args.index("--base")
@@ -1680,9 +1763,9 @@ def main():
                     % README)
     for p in problems:
         print("PROBLEM  " + p)
-    print("consistency: %d rows, %d arrays, %.0f MB stored, %d derived points, %d frame steps, "
+    print("consistency: %d rows, %d arrays, %.0f MB stored (and %.0f MB shared with submissions), %d derived points, %d frame steps, "
           "%d uncounted rows not below the counted best, %d unlisted rows above a size rule, %d problems"
-          % (c["rows"], c["arrays"], store / 1e6, nder, nframe, nguar - nbad, nabove,
+          % (c["rows"], c["arrays"], store / 1e6, shared / 1e6, nder, nframe, nguar - nbad, nabove,
              len(problems)))
     return 1 if problems else 0
 

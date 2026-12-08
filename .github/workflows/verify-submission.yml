@@ -79,10 +79,8 @@ jobs:
           git -C pr fetch -q --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "refs/pull/$PR/head"
           git -C pr -c advice.detachedHead=false checkout -q --detach FETCH_HEAD
 
-      - name: Build ca_verify and constant_rows
-        run: |
-          cc -O3 -pthread -o base/ca_verify base/ca_verify.c
-          cc -O2 -o base/tools/constant_rows base/tools/constant_rows.c
+      - name: Build ca_verify
+        run: cc -O3 -pthread -o base/ca_verify base/ca_verify.c
 
       - name: Self-test (table arrays re-hash to their MANIFEST entries)
         run: python3 base/tools/check_submission.py --selftest --table-dir base/table > /dev/null
