@@ -123,8 +123,44 @@ def submission_links():
             assert ("deposit-as-new" in kinds(fl)) == want, fl
 
 
+def carried_methods():
+    """A starting array's own method ('new <link>' in its row) is carried as 'from <link>', through a chain of
+    arrays, and a CITED row of the same size gives nothing. Own rows; reads no table."""
+    R = dict(bo_id=dict(id="bo-id", reference="A. Name, Title", doi="10.1/x", keywords=None),
+             other=dict(id="other", reference="B. Name, Title", doi="10.1/cited", keywords=None))
+    R = {"bo-id": R["bo_id"], "other": R["other"]}
+
+    def row(N, builds_on, tier="VERIFIED"):
+        return dict(N=str(N), t="2", k="5", v="3", tier=tier, builds_on=builds_on, source_detail="", snapshot_id="")
+    rows = [row(20, "bo-id;new https://ex.org/m"), row(20, "other", "CITED")]
+
+    def chk(value, text):
+        return bo.check(value, "x", R, rows=rows, text=text, me=("9", "2", "5", "3"))
+    n, e, w, l = chk("bo-id", "from CA_20_2_5_3.txt")
+    assert n == "bo-id;from https://ex.org/m" and not e and not l and "from https://ex.org/m" in w[0], (n, e, w, l)
+    # the next array built from that one carries it on
+    rows.append(row(19, n))
+    n2, e, w, l = chk("other", "CA(19; 2, 5, 3)")
+    assert n2 == "other;bo-id;from https://ex.org/m" and not e, (n2, e)
+    # already listed, as one's own or as carried: not twice
+    assert chk("bo-id;new https://ex.org/m", "CA(20; 2, 5, 3)")[0] == "bo-id;new https://ex.org/m"
+    assert chk(n, "CA(20; 2, 5, 3)")[0] == n
+    # the link is the DOI of a reference: its id
+    rows.append(row(18, "new doi:10.1/X"))
+    rows[-1]["builds_on"] = "new https://doi.org/10.1234/ab"
+    R["dep"] = dict(id="dep", reference="C. Name, Data", doi="10.1234/AB", keywords=None)
+    assert chk("other", "CA(18; 2, 5, 3)")[0] == "other;dep"
+    # only a CITED row: its references, as before
+    rows.append(row(17, "other", "CITED"))
+    assert chk("bo-id", "CA(17; 2, 5, 3)")[0] == "bo-id;other"
+    # the syntax
+    assert bo.parse("from https://ex.org/m", R) == ([], [], [])
+    assert bo.parse("from nowhere", R)[2] and bo.parse("", R)[2]
+
+
 file_named_arrays()
 submission_links()
+carried_methods()
 
 # 7. an author of a reference named in the text, not cited
 fl, _ = flags(dict(t="2", v="2", k="3", N="4", construction="following Nayeri's idea",

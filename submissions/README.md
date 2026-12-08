@@ -164,7 +164,9 @@ can be combined with known ones (`new https://...;fuse-ckrs2010`). The
 check adds the ids of the known methods your `construction` text names,
 and of what a starting array named in your text carries (the methods
 its table row builds on and the deposit or paper it comes from), and
-says in the report what it added (since 2026-11-28). `new` is only for
+says in the report what it added (since 2026-11-28). When one of those
+methods is its author's own (`new` and a link in that row), your row
+carries it as `from` and the same link (since 2026-12-08). `new` is only for
 a method of your own. If you started from someone else's array or used
 their program, do not write `new` with a link to their submission or
 repository. Name the array you started from in your `construction` text,

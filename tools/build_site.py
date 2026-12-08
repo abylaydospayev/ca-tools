@@ -684,6 +684,26 @@ def main():
             if fr["basis"] == "row" and fr["first_reached"] in by_id:
                 first[(int(fr["t"]), int(fr["v"]), int(fr["k"]), int(fr["N"]))] = by_id[fr["first_reached"]]
     R.REFS.update(builds_on.load(tdir))
+    owner = {}
+    for r in rows:
+        for part in (r.get("builds_on") or "").split(";"):
+            if part.strip().startswith("new "):
+                owner.setdefault(part.strip()[4:].strip(), r)
+
+    def own_methods(r):
+        """[(label, address)] of the methods in a row's builds_on that are a contributor's own, given by a link:
+        the row's author's ('new') and those of the arrays it was built from ('from')."""
+        out = []
+        for part in ((r.get("builds_on") or "") if r else "").split(";"):
+            m = re.match(r"(?:new|from) (\S+)$", part.strip())
+            if m:
+                o = owner.get(m.group(1))
+                who = builders_of(R.credit_of(o) or "") if o else ""
+                pair = ("method of " + who if who else "method of the starting array", builds_on.url(m.group(1)))
+                if pair not in out:
+                    out.append(pair)
+        return out
+
     certs = {}
     cfile0 = os.path.join(tdir, "certificates", "CERTIFICATES.csv")
     if os.path.exists(cfile0):
@@ -821,7 +841,7 @@ def main():
             of = R.optimal_from(t, v, k0, k1, n) if (t, v, k1, n) in R.LB_CLOSED else None
             rungs.append(dict(N=n, k0=k0, k1=k1, floor=f0, floor_k_to=f1, floor_row=f, closed=of == k0, opt_from=of,
                               verified=bool(ver), credit=credit_or_source(R, best), construction=pub(R.page_text(R.construction_of(best) or "")),
-                              builds_on=[i for i in (best.get("builds_on") or "").split(";") if i in R.REFS], sha=sha,
+                              builds_on=[i for i in (best.get("builds_on") or "").split(";") if i in R.REFS], own=own_methods(best), sha=sha,
                               entered=best["entered"], row=best, cert=next((cert_of(e) for e in ev if cert_of(e)), None), cert_row=next((e for e in ev if cert_of(e)), None), first=first.get((t, v, k1, n)) or min(ev, key=lambda e: e["entered"]), pieces=reach_pieces(rs, n, k0, k1), disputed=not ver and (k1, n) in dis,
                               ccert=next((cons_sha[e["array_sha256"]] for e in ver if e["array_sha256"] in cons_sha), "") if not sha else "",
                               gone=not sha and any(e["array_sha256"] in withdrawn for e in ver), new=all(e["entered"] > SNAPSHOT_DATE for e in ev)))
@@ -939,7 +959,7 @@ J('assets/lb.json').catch(function(){return null}).then(function(l){lb=l;return 
 var x=rung(d,k);if(!x){say('The table has t = '+t+' and v = '+v+' for k up to '+F(d.rungs[d.rungs.length-1].k_to)+'. <a href="'+R+'t'+t+'/v'+v+'/">Open the table for t='+t+' v='+v+'</a>.');return}
 var fl=floorAt(t,v,k,x),op=x.optimal_from&&k>=x.optimal_from,gap=fl[0]!=null?x.N-fl[0]:null;
 var tag=op?'<span class="tag opt">optimal</span>':(x.status=='cited'?'<span class="tag lit">cited</span>':'<span class="tag ver">verified</span>');
-var bo=(x.builds_on||[]).map(function(id,i){return '<a href="'+R+'library/'+id+'/">'+E((x.builds_on_names||[])[i]||id)+'</a>'}).join(', ');
+var bo=(x.builds_on||[]).map(function(id,i){return '<a href="'+R+'library/'+id+'/">'+E((x.builds_on_names||[])[i]||id)+'</a>'}).concat((x.own_methods||[]).map(function(m){return '<a href="'+E(m.url)+'">'+E(m.label)+'</a>'})).join(', ');
 var arr=x.array_page?'<a href="'+x.array_page+'">CA('+F(x.N)+'; '+t+', '+F(x.k_to)+', '+v+')</a>'+(x.k_to>k?' <span class=mute>(take any '+F(k)+' of its columns)</span>':''):(x.family?'<a href="'+R+x.family_page+'">'+E(x.family)+'</a> <span class=mute>(family on file, expands to the array)</span>':'<span class=mute>none on file</span>');
 var h='<div class=szh><div><p class=crumb><a href="'+R+'t'+t+'/v'+v+'/">t='+t+' v='+v+'</a> / k = '+F(k)+'</p><h1>CAN('+t+', '+F(k)+', '+v+') '+(op?'=':'&le;')+' '+F(x.N)+'</h1>'
 +'<p>'+tag+' The smallest known covering array of strength '+t+' on '+F(k)+' columns with '+v+' symbols has '+F(x.N)+' rows.</p></div></div>'
@@ -1024,6 +1044,7 @@ nb.forEach(function(n,i){J('t'+n[1]+'/v'+n[3]+'.json').then(function(dd){var y=r
             if x["disputed"]:
                 status += '<a class="tag dis" href="%s#disputed">disputed</a>' % h("learn/")
             bo = ", ".join('<a href="%s">%s</a>' % (h(ref_path(i)), E(R.ref_label(i))) for i in x["builds_on"])
+            bo = ", ".join(([bo] if bo else []) + ['<a href="%s">%s</a>' % (E(u), E(w)) for w, u in x["own"]])
             arr = ('<a href="%s">%s</a>' % (h(array_path[x["sha"]]), ca(x["N"], t, x["k1"], v))) if x["sha"] else (
                 ('<a href="%s/tree/main/table/constructions/%s">construction certificate</a><span class=sub>builds the array; checked exactly</span>' % (REPO_URL, x["ccert"])) if x["ccert"] else
                 ('<span class=mute>checked; file no longer stored</span><span class=sub><a href="%stable/withdrawn_files.csv">why</a></span>' % RAW) if x["gone"] else '<span class=mute>none on file</span>')
@@ -1095,6 +1116,7 @@ nb.forEach(function(n,i){J('t'+n[1]+'/v'+n[3]+'.json').then(function(dd){var y=r
                      array_page=(BASE + array_path[x["sha"]]) if x["sha"] else "",
                      first_reached_by="; ".join(((("k = %d: " % p[0] if p[0] == p[1] else "k = %d to %d: " % (p[0], p[1])) if len(x["pieces"]) > 1 else "") + (p[3][0] or ", ".join(R.ref_label(i) for i in p[3][1])) + (" (%s)" % fr_here(p[2]) if fr_here(p[2]) else "")) for p in x["pieces"]),
                      builds_on_names=[R.ref_label(i) for i in x["builds_on"]],
+                     own_methods=[dict(label=w, url=u) for w, u in x["own"]],
                      disputed=x["disputed"],
                      array_by=array_by_text(R, x["row"]) if x["sha"] else ((array_by_text(R, x["cert_row"]) if R.credit_of(x["cert_row"]) else "") if x["cert"] else ""),
                      family=x["cert"]["family"] if x["cert"] else "", family_page=("cphf/t%d/q%d/" % (x["cert"]["t"], x["cert"]["q"])) if x["cert"] else "") for x in c["rungs"]]
@@ -1140,6 +1162,7 @@ nb.forEach(function(n,i){J('t'+n[1]+'/v'+n[3]+'.json').then(function(dd){var y=r
                 preview += "\n     %d more rows in the file" % (n - 80)
         refs = "".join('<li><a href="%s">%s</a>%s</li>' % (h(ref_path(i)), E(R.REFS[i]["reference"]),
                                                          ((' <a href="https://arxiv.org/abs/%s">%s</a>' % (R.REFS[i]["doi"][6:], R.REFS[i]["doi"])) if R.REFS[i]["doi"].lower().startswith("arxiv:") else (' report %s' % E(R.REFS[i]["doi"][7:])) if R.REFS[i]["doi"].lower().startswith("report:") else (' <a href="https://doi.org/%s">doi:%s</a>' % (R.REFS[i]["doi"], R.REFS[i]["doi"]))) if R.REFS[i].get("doi") else "") for i in bo)
+        refs += "".join('<li><a href="%s">%s</a></li>' % (E(u), E(w)) for w, u in own_methods(r))
         tag = '<span class="tag opt">optimal</span>' if closed else '<span class="tag ver">verified</span>'
         rung = next((x for x in cells[(t, v)]["rungs"] if x["k0"] <= k <= x["k1"]), None) if (t, v) in cells else None
         if rung is None:

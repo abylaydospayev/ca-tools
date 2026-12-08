@@ -549,9 +549,14 @@ def main(argv=None):
             raise SystemExit("external.csv header must be %s" % ",".join(EXT_CLAIMS_HEADER))
         claims = [dict(zip(hdr, rec)) for rec in rd if any(x.strip() for x in rec)]
     refs = bo.load(a.table_dir)
+    table_path = os.path.join(a.table_dir, "ca_table.csv")
+    table_rows = list(csv.DictReader(open(table_path, newline="", encoding="utf-8")))
     for raw in claims:
         if "builds_on" in raw:
-            norm, errs, warns, _ = bo.check(raw["builds_on"], raw["construction"], refs)
+            norm, errs, warns, _ = bo.check(
+                raw["builds_on"], raw["construction"], refs, rows=table_rows,
+                text=" ".join(raw.get(f) or "" for f in ("construction", "source_detail", "notes")),
+                me=(raw.get("N"), raw.get("t"), raw.get("k"), raw.get("v")))
             if errs:
                 raise SystemExit("builds_on of %s: %s" % (raw.get("location", "")[:80], "; ".join(errs)))
             for w in warns:
@@ -559,8 +564,6 @@ def main(argv=None):
             raw["builds_on_value"] = norm
         else:
             raw["builds_on_value"] = ";".join(bo.suggest(raw["construction"], refs))
-    table_path = os.path.join(a.table_dir, "ca_table.csv")
-    table_rows = list(csv.DictReader(open(table_path, newline="", encoding="utf-8")))
     ext_path = os.path.join(a.table_dir, "EXTERNAL.csv")
     known = {r["array_sha256"] for r in table_rows if r.get("array_sha256")}
     ctx = dict(table_rows=table_rows, known_sha=known, ca_verify=a.ca_verify, threads=a.threads,
