@@ -1,0 +1,21 @@
+{
+ "format": "construction-cert-1",
+ "construction": "roux-1",
+ "t": 5,
+ "v": 5,
+ "h": 1454,
+ "A": {
+  "rebuild": "707f2163753ac4fdd6d770292068ebbcbc6b76e6ec7f67e8566a6ccc685c5233"
+ },
+ "C": {
+  "rebuild": "fce15d6f3d8e66e1f326a1ab79acc147753d2261bd2bff00967011b3d76d61a2"
+ },
+ "E": {
+  "rebuild": "a630ed4b812f19b955fa660cf77eddf10a60c3d08a6ea3ba10597fa4ee781d8c"
+ },
+ "expected": {
+  "N": 142190,
+  "k": 2908,
+  "array_sha256": "81c4aea774062110db027cc1568a34ef5347a56d8ed200e62278f309caf7dbcb"
+ }
+}

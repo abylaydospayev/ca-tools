@@ -1,0 +1,1 @@
+{"format":"construction-cert-1","construction":"product-ctj-1","t":2,"v":9,"first":{"table":"8ceb699b7556b164f8f15e371211c707372244e3ef75e82e502432ca8cdd4536"},"second":{"table":"1843d5aabf8f245b4859f126042899e260e80666735a7845fbf3606a45b33a9d"},"constant":[[0],[0]],"expected":{"N":312,"k":10110,"array_sha256":"5daecb567455282631257fda15473e7f6774e67888fb17c46dbedb777481c2f4"}}
