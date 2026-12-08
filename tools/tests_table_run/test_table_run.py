@@ -92,6 +92,23 @@ def main():
         check(tr.isolate("check.log", "HEAD", lambda b: True) == tr.MAIN, "nothing entered: main is at fault")
         os.chdir(ROOT)
 
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, "table"))
+        os.makedirs(os.path.join(d, "submissions", "a.b"))
+        for n in ("claims.csv", "certificates.csv", "HOW.md"):
+            open(os.path.join(d, "submissions", "a.b", n), "w").close()
+        got = []
+        for text in ("x\n", "from submissions/a.b/certificates.csv; more\n",
+                     "from submissions/a.b/certificates.csv; submission a.b-2; submission aXb;\n",
+                     "from submissions/a.b/certificates.csv; submission a.b; more\n"):
+            with open(os.path.join(d, "table", "ca_table.csv"), "w") as f:
+                f.write(text)
+            os.chdir(d)
+            got.append(tr.part("a.b"))
+            os.chdir(ROOT)
+        check(got == ["certificates", "claims", "claims", ""],
+              "a folder with certificates and claims: one after the other, then nothing (%s)" % got)
+
     y = open(os.path.join(ROOT, ".github", "workflows", "table-page.yml"), encoding="utf-8").read()
     check(y.count("gh pr comment") == 1 and y.index("gh pr comment") > y.index("git push"),
           "table-page.yml comments on a pull request only after the push")

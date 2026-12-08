@@ -121,19 +121,10 @@ jobs:
           slugs=""
           for slug in $cand; do
             case "$slug" in example|*[!A-Za-z0-9._-]*) continue ;; esac
-            if [ -f "submissions/$slug/certificates.csv" ]; then mark="submissions/$slug/certificates.csv"
-            elif [ -f "submissions/$slug/upgrade.csv" ]; then mark="requested in submissions/$slug by"
-            elif [ -f "submissions/$slug/external.csv" ]; then mark="from submissions/$slug/external.csv"
-            elif [ -f "submissions/$slug/claims.csv" ]; then mark=""
-            else continue; fi
+            [ -d "submissions/$slug" ] || continue
             [ -f "submissions/$slug/NOT_APPLIED.md" ] && { echo "$slug has NOT_APPLIED.md; delete it to check again"; continue; }
-            if [ -n "$mark" ] && grep -qF "$mark" table/ca_table.csv; then
-              echo "$slug is in the table already"; continue
-            fi
-            # a claims submission (since 2026-12-07): its rows name "submission <slug>"
-            if [ -z "$mark" ] && grep -qE "submission ${slug//./\\.}([;,\"])" table/ca_table.csv; then
-              echo "$slug is in the table already"; continue
-            fi
+            # the part of the folder to check next (every job here asks the same, at the same commit)
+            [ -n "$(python3 tools/table_run.py part "$slug")" ] || { echo "$slug has nothing left to check"; continue; }
             slugs="$slugs $slug"
           done
           echo "Certificate submissions, upgrade requests and deposit submissions to check:${slugs:- none}"
@@ -146,15 +137,15 @@ jobs:
         run: |
           mkdir -p plan
           for slug in $SLUGS; do
-            tool=tools/check_certificates.py; extra=""
-            [ -f "submissions/$slug/upgrade.csv" ] && tool=tools/check_upgrades.py
-            [ "$tool" = tools/check_upgrades.py ] && extra="--runner-gb $RUNNER_GB"
-            if [ -f "submissions/$slug/external.csv" ] || { [ -f "submissions/$slug/claims.csv" ] && \
-                 [ ! -f "submissions/$slug/certificates.csv" ] && [ ! -f "submissions/$slug/upgrade.csv" ]; }; then
+            part=$(python3 tools/table_run.py part "$slug")
+            tool=tools/check_upgrades.py
+            case "$part" in
+              certificates) tool=tools/check_certificates.py; extra="" ;;
+              upgrade) extra="--part upgrade --runner-gb $RUNNER_GB" ;;
               # a deposit, or (since 2026-12-07) the arrays of claims.csv too slow for the table workflow
-              tool=tools/check_upgrades.py
-              extra="--runner-gb $RUNNER_GB --table-threads $TABLE_THREADS --table-budget-minutes $TABLE_BUDGET_MINUTES"
-            fi
+              external|claims) extra="--part $part --runner-gb $RUNNER_GB --table-threads $TABLE_THREADS --table-budget-minutes $TABLE_BUDGET_MINUTES" ;;
+              *) echo "$slug has nothing left to check"; continue ;;
+            esac
             python3 "$tool" "submissions/$slug" --plan "plan/$slug.json" \
               --threads "$RUNNER_THREADS" --runner-threads "$RUNNER_THREADS" --max-shards "$MAX_SHARDS" \
               --shard-hours "$SHARD_HOURS" --safety "$SAFETY" $extra | tee -a "$GITHUB_STEP_SUMMARY"
@@ -203,10 +194,8 @@ jobs:
         # a shard that does not finish in time leaves no output; collect then screens the family
         run: |
           case "$SLUG" in *[!A-Za-z0-9._-]*) exit 2 ;; esac
-          tool=tools/check_certificates.py
-          [ -f "submissions/$SLUG/upgrade.csv" ] && tool=tools/check_upgrades.py
-          [ -f "submissions/$SLUG/external.csv" ] && tool=tools/check_upgrades.py
-          [ -f "submissions/$SLUG/claims.csv" ] && [ ! -f "submissions/$SLUG/certificates.csv" ] && tool=tools/check_upgrades.py
+          tool=tools/check_upgrades.py
+          [ "$(python3 tools/table_run.py part "$SLUG")" = certificates ] && tool=tools/check_certificates.py
           timeout 335m python3 "$tool" "submissions/$SLUG" --run "plan/$SLUG.json" \
             --task "$TASK" --out "out/$SLUG" --threads "$RUNNER_THREADS"
       - uses: actions/upload-artifact@v4
@@ -243,10 +232,8 @@ jobs:
           mkdir -p results
           for slug in $SLUGS; do
             [ -f "plan/$slug.json" ] || continue
-            tool=tools/check_certificates.py
-            [ -f "submissions/$slug/upgrade.csv" ] && tool=tools/check_upgrades.py
-            [ -f "submissions/$slug/external.csv" ] && tool=tools/check_upgrades.py
-            [ -f "submissions/$slug/claims.csv" ] && [ ! -f "submissions/$slug/certificates.csv" ] && tool=tools/check_upgrades.py
+            tool=tools/check_upgrades.py
+            [ "$(python3 tools/table_run.py part "$slug")" = certificates ] && tool=tools/check_certificates.py
             python3 "$tool" "submissions/$slug" --results "plan/$slug.json" \
               --tasks "tasks/$slug" --out "results/$slug" --threads "$RUNNER_THREADS" \
               --runner-threads "$RUNNER_THREADS" --max-shards "$MAX_SHARDS" --shard-hours "$SHARD_HOURS" \

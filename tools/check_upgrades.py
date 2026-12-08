@@ -29,8 +29,7 @@ as above with its location and sha256; each shard downloads the array and checks
 The result (kind "deposit") is entered by tools/external_array.py --exact-result in table-page.yml,
 which decides every shard verdict again. A claim over the budget here is screened there instead.
 
-A claims submission (submissions/<slug>/claims.csv with no upgrade.csv, external.csv or
-certificates.csv, since 2026-12-07) is planned the same way for every claim whose full check does not
+A claims submission (submissions/<slug>/claims.csv, since 2026-12-07) is planned the same way for every claim whose full check does not
 fit the table workflow's budget per array (the same rule); the array is read from the submission folder
 and its canonical form must have the hash computed when planning. The result (kind "claims") is entered
 by tools/check_submission.py --apply --exact-result in table-page.yml, which decides every shard
@@ -510,9 +509,9 @@ def tasks_of(plan):
 
 
 def form_plan(sub, slug, a):
-    if is_deposit(sub):
+    if a.part == "external" or (is_deposit(sub) and not a.part):
         return form_plan_deposit(sub, slug, a)
-    if is_claims(sub):
+    if a.part == "claims" or (is_claims(sub) and not a.part):
         return form_plan_claims(sub, slug, a)
     entries, failed = entries_or_fail(sub, slug, a)
     plan = []
@@ -637,8 +636,7 @@ def form_plan_deposit(sub, slug, a):
 
 def is_claims(sub):
     return (os.path.isfile(os.path.join(sub, "claims.csv"))
-            and not any(os.path.exists(os.path.join(sub, x)) for x in ("upgrade.csv", "external.csv",
-                                                                       "certificates.csv")))
+            and not any(os.path.exists(os.path.join(sub, x)) for x in ("upgrade.csv", "external.csv")))
 
 
 def form_plan_claims(sub, slug, a):
@@ -1117,6 +1115,8 @@ def main(argv=None):
     ap.add_argument("--threads", type=int, default=max(1, (os.cpu_count() or 2) - 2))
     ap.add_argument("--light", action="store_true")
     ap.add_argument("--plan", metavar="PLAN_JSON")
+    ap.add_argument("--part", choices=("upgrade", "external", "claims"), default=None,
+                    help="with --plan: the file of the submission to plan (tools/table_run.py part)")
     ap.add_argument("--run", metavar="PLAN_JSON")
     ap.add_argument("--task", default=None)
     ap.add_argument("--results", metavar="PLAN_JSON")
