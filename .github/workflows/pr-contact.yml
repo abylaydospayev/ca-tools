@@ -29,6 +29,12 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.ref }}
           persist-credentials: false
+          # only what the check reads: the repository is 6.6 GB
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tools/*.py
+            /table/*.csv
+            /submissions/*.txt
 
       - name: Name, email and affiliation in the pull request text
         env:

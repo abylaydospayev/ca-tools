@@ -54,12 +54,21 @@ jobs:
           ref: ${{ github.event.pull_request.base.ref }}
           path: base
           persist-credentials: false
+          # only what the check reads: the repository is 6.6 GB
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tools/*.py
+            /table/*.csv
+            /submissions/*.txt
 
       - name: Fetch the pull request (read as data only)
         if: env.ASSOC != 'OWNER'
         run: |
+          # only the claims and the descriptions, not the arrays
           git init -q pr
-          git -C pr fetch -q --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "refs/pull/$PR/head"
+          git -C pr remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git -C pr sparse-checkout set --no-cone '/submissions/*/*.csv' '/submissions/*/*.md'
+          git -C pr fetch -q --depth=1 --filter=blob:none origin "refs/pull/$PR/head"
           git -C pr -c advice.detachedHead=false checkout -q --detach FETCH_HEAD
 
       - name: Review the claims that say `new`
