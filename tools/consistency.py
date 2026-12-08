@@ -42,6 +42,7 @@ import bisect
 import collections
 import math
 import csv
+import hashlib
 import os
 import re
 import subprocess
@@ -103,7 +104,7 @@ FROZEN = ["t", "v", "k", "N", "tier", "source_id", "source_detail", "snapshot_id
 CERT_STAMPS = ("repcheck ", "repcheck_pp ", "cphfcheck ")
 MAX_FILE_BYTES = 50 * 1024 * 1024        # one array or certificate file
 GZIP_ABOVE = int(os.environ.get("CA_GZIP_ABOVE", 1024 * 1024))  # a stored array above this size is gzip-compressed (check_submission.GZIP_ABOVE)
-MAX_STORE_BYTES = 800 * 1000 * 1000      # table/arrays and table/certificates together
+MAX_STORE_BYTES = 800 * 1000 * 1000      # what table/arrays and table/certificates add to submissions/
 SOURCES = {"S1", "S4", "S5", "S6", "S7", "S8"}
 BASELINE_ROWS = 13641
 BASELINE_SNAPSHOT = "colbourn-2024-11-ug"
@@ -635,18 +636,43 @@ def check_upgrades(rows):
     return n
 
 
+_SHA = {}
+
+
+def file_sha(path):
+    if path not in _SHA:
+        _SHA[path] = hashlib.sha256(open(path, "rb").read()).hexdigest()
+    return _SHA[path]
+
+
+def submission_files():
+    """{size in bytes: paths} of the files under submissions/"""
+    out = collections.defaultdict(list)
+    for d, _, names in os.walk("submissions"):
+        for n in names:
+            p = os.path.join(d, n)
+            if os.path.isfile(p) and not os.path.islink(p):
+                out[os.path.getsize(p)].append(p)
+    return out
+
+
 def check_sizes():
-    """No stored array or certificate file above MAX_FILE_BYTES, and the store as a
-    whole under MAX_STORE_BYTES (GitHub refuses files over 100 MB and slows down
-    well before 1 GB; larger arrays go to the Zenodo release archive)."""
-    total = 0
+    """No stored array or certificate file above MAX_FILE_BYTES, and what the store adds to the
+    repository under MAX_STORE_BYTES (GitHub refuses files over 100 MB and slows down
+    well before 1 GB; larger arrays go to the Zenodo release archive). A stored file whose bytes are
+    those of a file under submissions/ adds nothing: git keeps one copy of the same content."""
+    total, shared = 0, 0
+    same = submission_files()
     for d in (ARRAYS, CERTS):
         for name in sorted(os.listdir(d)):
             path = os.path.join(d, name)
             if not os.path.isfile(path):
                 continue
             size = os.path.getsize(path)
-            total += size
+            if size in same and file_sha(path) in {file_sha(p) for p in same[size]}:
+                shared += size
+            else:
+                total += size
             if size > MAX_FILE_BYTES:
                 problem("%s is %.1f MiB; files above %d MiB go to the release archive, not the repository"
                         % (path, size / 1048576, MAX_FILE_BYTES // 1048576))
@@ -654,9 +680,9 @@ def check_sizes():
                 problem("%s is %.1f MiB of plain text; arrays above 1 MiB are stored gzip-compressed (.txt.gz, "
                         "check_submission.write_array) and named so in MANIFEST.csv" % (path, size / 1048576))
     if total > MAX_STORE_BYTES:
-        problem("%s and %s hold %.0f MB together, above the limit of %d MB; move the largest arrays "
-                "to the release archive" % (ARRAYS, CERTS, total / 1e6, MAX_STORE_BYTES // 1000000))
-    return total
+        problem("%s and %s add %.0f MB to the repository, above the limit of %d MB; move the largest "
+                "arrays to the release archive" % (ARRAYS, CERTS, total / 1e6, MAX_STORE_BYTES // 1000000))
+    return total, shared
 
 
 def family_fill_ok(a, b):
@@ -1712,7 +1738,7 @@ def main():
     check_upgrades(rows)
     for p in correct_credit.check_log(rows, os.path.dirname(TABLE)):
         problem(p)
-    store = check_sizes()
+    store, shared = check_sizes()
     check_links()
     if "--base" in args:
         i = args.index("--base")
@@ -1731,9 +1757,9 @@ def main():
                     % README)
     for p in problems:
         print("PROBLEM  " + p)
-    print("consistency: %d rows, %d arrays, %.0f MB stored, %d derived points, %d frame steps, "
+    print("consistency: %d rows, %d arrays, %.0f MB stored (and %.0f MB shared with submissions), %d derived points, %d frame steps, "
           "%d uncounted rows not below the counted best, %d unlisted rows above a size rule, %d problems"
-          % (c["rows"], c["arrays"], store / 1e6, nder, nframe, nguar - nbad, nabove,
+          % (c["rows"], c["arrays"], store / 1e6, shared / 1e6, nder, nframe, nguar - nbad, nabove,
              len(problems)))
     return 1 if problems else 0
 

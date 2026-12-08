@@ -153,6 +153,7 @@ jobs:
                  --table-dir table --ca-verify ./ca_verify --threads "$THREADS" \
                  --budget-minutes "$BUDGET_MINUTES" --total-budget-minutes "$left" \
                  --screen-threshold "$SCREEN_THRESHOLD" --pr "${pr:-main}" --stamp-version "$stamp" \
+                 --raw-base "https://github.com/$GITHUB_REPOSITORY/raw/$(git rev-parse HEAD)" \
                  --out "out/$slug" $exact --apply > /dev/null || rc=$?
             if [ "$rc" = 4 ]; then
               # an array too slow for the budget per array waits for its sharded exact check: not a failure;
@@ -490,7 +491,7 @@ jobs:
           python3 tools/check_submission.py --selftest --table-dir table > /dev/null
       - name: Commit what changed
         run: |
-          git add docs/index.html docs/derived.html table/wanted.csv table/lower_bounds.csv table/README.md table/ca_table.rda table/ca_table.csv table/MANIFEST.csv table/arrays table/derived.csv table/ca_frame.csv table/source_changes.csv table/ca_table.csv.gz table/certificates table/EXTERNAL.csv table/constructions table/priority.csv
+          git add docs/index.html docs/derived.html table/wanted.csv table/lower_bounds.csv table/README.md table/ca_table.rda table/ca_table.csv table/MANIFEST.csv table/arrays table/derived.csv table/ca_frame.csv table/source_changes.csv table/ca_table.csv.gz table/certificates table/EXTERNAL.csv table/constant_rows.csv table/constructions table/priority.csv
           git add submissions/*/NOT_APPLIED.md 2>/dev/null || true
           while read -r s; do [ -n "$s" ] && git add "submissions/$s/upgrade.csv"; done < queued.txt
           if git diff --cached --quiet; then

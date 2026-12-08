@@ -63,7 +63,10 @@ the array files and these documents agree.
   2026-11-01; before that, larger than 50 MiB) is stored compressed with
   gzip (`CA_N_t_k_v.txt.gz`, gzip header time 0 so the file is
   reproducible, readable by R's `read.table` and Python's `gzip` with
-  nothing extra). Its MANIFEST hash is the hash of
+  nothing extra). Since 2026-12-08 such an array is listed in
+  `EXTERNAL.csv` instead, with its location in its own submission folder
+  at the commit that entered it, so the repository does not hold it
+  twice; a file that the check had to adjust is still stored here. The MANIFEST hash of a stored array is the hash of
   the uncompressed canonical text, and the self-test checks the
   decompressed bytes against it. The MANIFEST `status_at_entry` (and
   the older `status`) of a screened

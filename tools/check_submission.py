@@ -1431,10 +1431,86 @@ def table_notes(cl, ctx):
     return "; ".join(parts)
 
 
+EXTERNAL_HEADER = ["sha256", "t", "v", "k", "N", "bytes", "location", "status", "source_detail", "verify_stamp"]
+
+
+def kept_in_submission(cl, ctx):
+    """The location of the array in its own submission folder at the commit being entered, for an array above
+    GZIP_ABOVE, or None. Such an array is listed in table/EXTERNAL.csv with that location instead of being stored a
+    second time, compressed, in table/arrays: git keeps the submission's file for good, and these second copies are
+    what filled the store (four times between 2026-11-01 and 2026-12-08). Only when the file, read the way
+    tools/external_array.py reads a deposit, gives exactly the checked array; a file that needed adjusting is stored
+    as before. ctx["raw_base"] (--raw-base) is the web address of the repository's files at that commit."""
+    if not ctx.get("raw_base") or len(cl["canon_text"].encode("utf-8")) <= GZIP_ABOVE:
+        return None
+    import external_array as ea
+    fname = cl["raw"]["file"].strip()
+    location = "%s/submissions/%s/%s" % (ctx["raw_base"].rstrip("/"), ctx["slug"], fname)
+    try:
+        ea.check_location(location)
+        with tempfile.TemporaryDirectory(prefix="casub-") as tmp:
+            N, k, sha, _ = ea.canonicalize_stream(os.path.join(ctx["subdir"], fname), cl["v"],
+                                                  os.path.join(tmp, "canon.txt"))
+    except (ea.ExtError, ClaimError, OSError, ValueError):
+        return None
+    return location if (N, k, sha) == (cl["N"], cl["k"], cl["sha256"]) else None
+
+
+def constant_rows_line(cl):
+    """the line of table/constant_rows.csv for an array without a MANIFEST line (its count and the rows that
+    show it, tools/constant_rows_table.py), or None"""
+    if cl["status"] != "verified" or cl.get("constant_rows") is None:
+        return None
+    with tempfile.TemporaryDirectory(prefix="casub-") as tmp:
+        path = os.path.join(tmp, "canon.txt")
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(cl["canon_text"])
+        p = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "constant_rows_table.py"), "count", path, str(cl["v"]),
+                            cl["sha256"], "--seconds", "60"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           universal_newlines=True)
+    line = next(csv.reader(p.stdout.strip().splitlines()[-1:]), [])
+    return line if p.returncode == 0 and len(line) == 6 and line[1].isdigit() and int(line[1]) >= 1 else None
+
+
+def append_external(table_dir, external):
+    """the EXTERNAL.csv lines of kept_in_submission, and their constant-row counts"""
+    path = os.path.join(table_dir, "EXTERNAL.csv")
+    if not os.path.isfile(path):
+        with open(path, "w", newline="", encoding="utf-8") as f:
+            csv.writer(f, lineterminator="\n").writerow(EXTERNAL_HEADER)
+    buf = io.StringIO()
+    csv.writer(buf, lineterminator="\n").writerows(x["row"] for x in external)
+    append_text(path, buf.getvalue(), "\n")
+    path = os.path.join(table_dir, "constant_rows.csv")
+    if not os.path.isfile(path):
+        return
+    with open(path, newline="", encoding="utf-8") as f:
+        recs = list(csv.reader(f))
+    have = {r[0] for r in recs}
+    new = [x["constant_rows"] for x in external if x["constant_rows"] and x["constant_rows"][0] not in have]
+    if new:
+        with open(path, "w", newline="", encoding="utf-8") as f:
+            csv.writer(f, lineterminator="\n").writerows(recs[:1] + sorted(recs[1:] + new))
+
+
 def build_rows(claims, ctx):
     taken = dict(ctx["taken_names"])
-    table_rows, manifest_rows, files = [], [], []
+    table_rows, manifest_rows, files, external = [], [], [], []
     for cl in claims:
+        location = kept_in_submission(cl, ctx)
+        if location:
+            stamp = claim_stamp(cl, ctx["stamp"])
+            cl["location"] = location
+            table_rows.append([cl["t"], cl["v"], cl["k"], cl["N"],
+                               "VERIFIED" if cl["status"] == "verified" else "SCREENED", SOURCE_ID,
+                               cl["raw"]["source_detail"].strip(), ctx["snapshot_id"], cl["sha256"], stamp,
+                               ctx["date"], table_notes(cl, ctx), "", "", cl["raw"]["construction"].strip(),
+                               cl.get("builds_on", ""), ""])
+            external.append(dict(
+                row=[cl["sha256"], cl["t"], cl["v"], cl["k"], cl["N"], len(cl["canon_text"].encode("utf-8")), location,
+                     "verified" if cl["status"] == "verified" else "screened", cl["raw"]["source_detail"].strip(), stamp],
+                constant_rows=constant_rows_line(cl)))
+            continue
         name = canonical_name(cl, taken)
         taken[name] = cl["sha256"]
         cl["canonical_name"] = name
@@ -1456,7 +1532,7 @@ def build_rows(claims, ctx):
                               cl["raw"]["source_detail"].strip(), stamp,
                               cl.get("constant_rows") if cl.get("constant_rows") is not None else "", mstatus])
         files.append((name, cl["canon_text"]))
-    return table_rows, manifest_rows, files
+    return table_rows, manifest_rows, files, external
 
 
 def table_csv_text(rows):
@@ -1592,6 +1668,8 @@ def render_report(claims, ctx, all_pass, elapsed):
             L.append("- note: %s" % md_cell(n))
         if c.get("canonical_name"):
             L.append("- recorded as `table/arrays/%s`" % c["canonical_name"])
+        elif c.get("location"):
+            L.append("- recorded in `table/EXTERNAL.csv`, read from this submission's own file")
         L.append("")
     return "\n".join(L) + "\n"
 
@@ -1776,6 +1854,10 @@ def main(argv=None):
                     help="with --apply: the result of certificate-check.yml for this submission (the sharded "
                          "exact checks of the claims too slow for the budget per array); without it such a "
                          "claim waits (exit status 4)")
+    ap.add_argument("--raw-base", metavar="URL", default=None,
+                    help="with --apply: the web address of the repository's files at the commit being entered "
+                         "(https://github.com/OWNER/REPO/raw/COMMIT). An array above 1 MiB is then read from its "
+                         "submission folder (table/EXTERNAL.csv) instead of being stored again in table/arrays")
     ap.add_argument("--selftest", action="store_true",
                     help="re-hash table/arrays against MANIFEST.csv and exit")
     ap.add_argument("--credit-offline", action="store_true",
@@ -1820,7 +1902,7 @@ def main(argv=None):
                table_dir=a.table_dir, manifest=manifest,
                withdrawn_fp=provenance.load_tj_fingerprints(a.table_dir),
                references=load_references(a.table_dir),
-               apply=a.apply,
+               apply=a.apply, raw_base=a.raw_base,
                exact=load_sharded(a.exact_result, slug) if a.exact_result else None)
 
     start = time.monotonic()
@@ -1960,7 +2042,7 @@ def main(argv=None):
     if os.path.isdir(os.path.join(out, "arrays")):
         shutil.rmtree(os.path.join(out, "arrays"))
     if rows:
-        trows, mrows, files = rows
+        trows, mrows, files, external = rows
         with open(os.path.join(out, "ca_table_rows.csv"), "w", encoding="utf-8",
                   newline="") as f:
             f.write(table_csv_text(trows))
@@ -2014,7 +2096,7 @@ def main(argv=None):
     elif a.apply and rows and pending:
         report += "\nNot applied: builds_on is not yet ids (above). Put the ids in claims.csv on main.\n"
     elif a.apply and rows:
-        trows, mrows, files = rows
+        trows, mrows, files, external = rows
         os.makedirs(adir, exist_ok=True)
         for name, text in files:
             dest = os.path.join(adir, name)
@@ -2027,10 +2109,12 @@ def main(argv=None):
                     manifest_csv_text(mrows), "\n")
         for name, text in files:
             write_array(os.path.join(adir, name), text)
+        if external:
+            append_external(a.table_dir, external)
         summary["applied"] = True
         report += ("\nApplied: %d rows appended to `table/ca_table.csv`, %d to "
-                   "`table/MANIFEST.csv`, %d files added to `table/arrays/`.\n"
-                   % (len(trows), len(mrows), len(files)))
+                   "`table/MANIFEST.csv`, %d files added to `table/arrays/`, %d to `table/EXTERNAL.csv`.\n"
+                   % (len(trows), len(mrows), len(files), len(external)))
     elif a.apply:
         report += "\nNot applied: the submission did not pass.\n"
 
