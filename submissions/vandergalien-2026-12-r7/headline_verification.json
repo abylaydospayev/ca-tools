@@ -1,0 +1,67 @@
+{
+  "upstream_commit": "daf989e4513c0f74cd37031ae751002cdcc047f1",
+  "command": "ca_verify CA_467181_5_25_11.txt 5 11 2",
+  "local_output": [
+    "read 467181 rows x 25 columns over v=11 (t=5, 2 threads)",
+    "checked 53130 column sets in 40.42 s (portable, one-hot lanes)",
+    "VERIFIED: CA(N=467181; t=5, k=25, v=11) - all 53130 column sets fully cover all 161051 tuples"
+  ],
+  "independent_verification": {
+    "t": 5,
+    "k": 25,
+    "v": 11,
+    "N": 467181,
+    "file": "CA_467181_5_25_11.txt",
+    "gz_bytes": 7430043,
+    "raw_bytes": 24420825,
+    "claimed_sha256": "3ad806a666bbc7fbf2cc8b85380f201b938bd25f22a6862d1e604d70ec8f918b",
+    "actual_sha256": "3ad806a666bbc7fbf2cc8b85380f201b938bd25f22a6862d1e604d70ec8f918b",
+    "sha256_match": true,
+    "recipe_exact_match": true,
+    "rebuilt_sha256": "3ad806a666bbc7fbf2cc8b85380f201b938bd25f22a6862d1e604d70ec8f918b",
+    "indep_ok": true,
+    "indep_details": {
+      "t": 5,
+      "k": 25,
+      "v": 11,
+      "N": 467181,
+      "unique_rows": 467181,
+      "bytes": 24420825,
+      "subsets": 53130,
+      "interactions": 8556639630,
+      "failed_subsets": 0,
+      "missing_tuples": 0,
+      "seconds": 1.82141,
+      "ok": true
+    },
+    "upstream_ok": true,
+    "upstream_2thread_seconds": 98.1519,
+    "upstream_stdout": "VERIFIED: CA(N=467181; t=5, k=25, v=11) - all 53130 column sets fully cover all 161051 tuples",
+    "upstream_stderr": "read 467181 rows x 25 columns over v=11 (t=5, 2 threads)\nchecked 53130 column sets in 97.93 s (avx2, one-hot lanes)",
+    "ci_predicted_seconds": 3673.35
+  },
+  "finite_field_rank_check": {
+    "block_dims": [
+      5,
+      5,
+      5
+    ],
+    "intersection_dims": [
+      2,
+      4,
+      3,
+      2
+    ],
+    "inclusion_exclusion_N": 467181,
+    "parent24_dims": [
+      5,
+      5,
+      3
+    ],
+    "parent24_union_N": 320771,
+    "total_5_subsets": 53130,
+    "failed_in_V1_U_V2": 47,
+    "failed_in_V1_U_V2_involving_col24": 47,
+    "failed_in_V1_U_V2_U_V3": 0
+  }
+}
