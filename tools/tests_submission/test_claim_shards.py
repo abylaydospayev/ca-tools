@@ -208,6 +208,20 @@ def main():
                   open(os.path.join(outw, "report.md"), encoding="utf-8").read())
         finally:
             cs.BATCH_MINUTES = old_bm
+        # a folder that also holds certificates (as vandergalien-tabu-reductions-2026-12): the pull request check
+        # reads both files, but the certificates' own step enters them on main, so they cannot stop the claims there
+        subm = make_sub(d, "test-claims-mixed", [("CA_mixed.txt", oa(rng, 3))])
+        with open(os.path.join(subm, "certificates.csv"), "w") as f:
+            f.write("not a certificate list\n")
+        for apply, want in ((False, 1), (True, 0)):
+            rc, rep = check_sub(subm, td, exe, os.path.join(d, "mixed-%d" % apply), apply=apply, budget="1")
+            check("claims and certificates in one folder, %s: exit %d" % ("on main" if apply else "pull request", want),
+                  rc == want and bool(rows_from(td, "test-claims-mixed")) == apply, rep)
+        pm = os.path.join(d, "mixed.json")
+        rc, txt = run([os.path.join(TOOLS, "check_upgrades.py"), subm, "--plan", pm, "--part", "claims",
+                       "--table-budget-minutes", TINY, "--table-threads", "1", "--table-dir", td])
+        check("its claims are planned for the sharded check", rc == 0 and json.load(open(pm))["kind"] == "claims"
+              and len(json.load(open(pm))["entries"]) == 1, txt)
     print("claim shards: %s" % ("all passed" if not fails else "%d failed" % fails))
     return 1 if fails else 0
 

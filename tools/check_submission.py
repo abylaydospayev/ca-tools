@@ -1948,10 +1948,13 @@ def main(argv=None):
     others = [n for n in ("certificates.csv", "external.csv", "upgrade.csv", "constructions.csv")
               if os.path.isfile(os.path.join(sub, n))]
     cert_ok, cert_text = True, ""
-    if "certificates.csv" in others and not problems:
+    # entering claims.csv on main (--apply): the folder's other files are entered by steps of their own, and may be in
+    # the table already, so they are not checked again here (until 2026-12-08 they were, and failed as duplicates)
+    light = [] if a.apply and os.path.isfile(cpath) else others
+    if "certificates.csv" in light and not problems:
         cert_ok, cert_text = certificate_light(sub, a, out)
     for name, module in (("upgrade.csv", "check_upgrades"), ("constructions.csv", "check_constructions")):
-        if name in others and not problems:
+        if name in light and not problems:
             ok2, text2 = route_light(module, sub, a, out, name.split(".")[0])
             cert_ok = cert_ok and ok2
             cert_text = (cert_text + "\n" + text2) if cert_text else text2

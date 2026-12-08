@@ -8,6 +8,10 @@
         exit 0 when a run may start entering another submission: it has been going for less than M minutes
         (RUN_START, seconds), and, when ONE is "yes", it has not entered one yet (applied*.txt). Otherwise exit 1;
         the submission is left for the next run. A run therefore commits after about an hour, whatever waits.
+  table_run.py part SLUG
+        the part of submissions/SLUG that certificate-check.yml has to check next: the first of certificates, upgrade,
+        external and claims whose file is there and whose rows are not in table/ca_table.csv yet. Nothing when all are.
+        A folder may hold several; each is entered by its own step of table-page.yml.
   table_run.py isolate --log FILE --base REV
         after the final check failed with what this run entered (applied*.txt): which submission is at fault?
           exit 10  several were entered: enter them one at a time (a run with ONE=yes), so that one at fault cannot
@@ -21,6 +25,7 @@ Standard library only.
 import argparse
 import glob
 import os
+import re
 import subprocess
 import sys
 import time
@@ -48,6 +53,17 @@ def may_start(minutes, now=None):
         return False
     start = float(os.environ.get("RUN_START") or 0)
     return not start or (now or time.time()) - start < minutes * 60
+
+
+def part(slug, table="table/ca_table.csv"):
+    text = open(table, encoding="utf-8").read()
+    for name, mark in (("certificates", re.escape("submissions/%s/certificates.csv" % slug)),
+                       ("upgrade", re.escape("requested in submissions/%s by" % slug)),
+                       ("external", re.escape("from submissions/%s/external.csv" % slug)),
+                       ("claims", "submission " + re.escape(slug) + '[;,"]')):
+        if os.path.isfile(os.path.join("submissions", slug, name + ".csv")) and not re.search(mark, text):
+            return name
+    return ""
 
 
 def git(*args):
@@ -95,12 +111,16 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("order")
     sub.add_parser("may-start").add_argument("--minutes", type=float, required=True)
+    sub.add_parser("part").add_argument("slug")
     p = sub.add_parser("isolate")
     p.add_argument("--log", required=True)
     p.add_argument("--base", required=True)
     a = ap.parse_args(argv)
     if a.cmd == "order":
         print(" ".join(order(sys.stdin.read().split(), int(os.environ.get("GITHUB_RUN_NUMBER") or 0))))
+        return 0
+    if a.cmd == "part":
+        print(part(a.slug))
         return 0
     if a.cmd == "may-start":
         return 0 if may_start(a.minutes) else 1

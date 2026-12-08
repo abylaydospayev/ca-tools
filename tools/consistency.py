@@ -1669,6 +1669,10 @@ def gz_hint(doc, ref):
 
 def check_links():
     for doc in tracked_markdown():
+        if os.path.basename(doc) == "NOT_APPLIED.md":
+            # the table workflow's own report on a submission it did not enter: it names the array files that
+            # would have been stored (2026-12-08: such a report made every later run of the table workflow fail)
+            continue
         text = open(doc, encoding="utf-8").read()
         for m in LINK.finditer(text):
             ref = m.group(1)
