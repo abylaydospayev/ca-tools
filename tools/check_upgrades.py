@@ -654,13 +654,21 @@ def form_plan_claims(sub, slug, a):
         header, body, _ = cs.read_claims_file(os.path.join(sub, "claims.csv"), sub)
         if header != cs.CLAIMS_HEADER:
             raise UpError("claims.csv header must be %s" % ",".join(cs.CLAIMS_HEADER))
+        # the claims past the checking time of one submission are checked here too (the rule of
+        # check_submission.overflow_indices, since 2026-12-08)
+        # (blank lines do not count, as in check_submission.py)
+        filled = [i for i, rec in enumerate(body) if any(x.strip() for x in rec)]
+        over = {filled[j] for j in cs.overflow_indices([cs.claim_dims(dict(zip(header, body[i]))) for i in filled],
+                                                       a.table_threads, a.table_budget_minutes * 60)}
         for i, rec in enumerate(body):
+            if not any(x.strip() for x in rec):
+                continue
             raw = dict(zip(header, rec))
             try:
                 t, v, k, N = (int(raw[x]) for x in ("t", "v", "k", "N"))
             except (KeyError, ValueError):
                 raise UpError("claim %d: t, v, k, N must be integers" % (i + 1))
-            if not ea.deferred(N, t, v, k, a.table_threads, a.table_budget_minutes * 60):
+            if not (ea.deferred(N, t, v, k, a.table_threads, a.table_budget_minutes * 60) or i in over):
                 continue
             fn = (raw.get("file") or "").strip()
             if not fn or os.path.basename(fn) != fn or not os.path.isfile(os.path.join(sub, fn)):

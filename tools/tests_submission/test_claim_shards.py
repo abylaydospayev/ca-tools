@@ -177,6 +177,37 @@ def main():
         rc, rep = check_sub(sub2, td, exe, os.path.join(d, "enter2"), apply=True, res=os.path.join(out2, "res"))
         check("an array with a gap: not entered, exit 1",
               rc == 1 and "NOT A COVERING ARRAY" in rep and not rows_from(td, "test-claims-broken"), rep)
+        # a submission whose arrays together need more than the checking time of one submission
+        # (BATCH_MINUTES, lowered here): the claims past it are deferred on the pull request, planned for
+        # shards like a slow array, and wait on main; the first claim is checked as usual
+        import check_upgrades as cu
+        subb = make_sub(d, "test-claims-batch", [("CA_9_2_4_3.txt", oa(rng)), ("CA_18_2_4_3.txt", oa(rng, 2)),
+                                                 ("CA_27_2_4_3.txt", oa(rng, 3))])
+        old_bm = cs.BATCH_MINUTES
+        cs.BATCH_MINUTES = 1e-9
+        try:
+            outb = os.path.join(d, "pr-batch")
+            rc = cs.main([subb, "--table-dir", td, "--ca-verify", exe, "--threads", "1", "--budget-minutes", "1",
+                          "--out", outb, "--credit-offline"])
+            rep = open(os.path.join(outb, "report.md"), encoding="utf-8").read()
+            check("batch over the time of one submission: passes, claims 2 and 3 deferred",
+                  rc == 0 and rep.count("| deferred |") == 2 and "together need more than" in rep
+                  and "verified exhaustively" in rep, rep)
+            pb = os.path.join(d, "batch.json")
+            rc = cu.main([subb, "--plan", pb, "--table-budget-minutes", "1", "--table-threads", "1",
+                          "--table-dir", td])
+            doc = json.load(open(pb))
+            check("the planner takes the same claims (2 and 3)",
+                  rc == 0 and doc["kind"] == "claims" and [e["index"] for e in doc["entries"]] == [1, 2],
+                  json.dumps(doc)[:600])
+            outw = os.path.join(d, "main-batch")
+            rc = cs.main([subb, "--table-dir", td, "--ca-verify", exe, "--threads", "1", "--budget-minutes", "1",
+                          "--out", outw, "--credit-offline", "--apply"])
+            check("on main without the shard result: waits (exit 4), nothing entered",
+                  rc == 4 and not rows_from(td, "test-claims-batch"),
+                  open(os.path.join(outw, "report.md"), encoding="utf-8").read())
+        finally:
+            cs.BATCH_MINUTES = old_bm
     print("claim shards: %s" % ("all passed" if not fails else "%d failed" % fails))
     return 1 if fails else 0
 

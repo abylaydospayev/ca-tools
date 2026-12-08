@@ -490,6 +490,46 @@ def sha256_text(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+BATCH_MINUTES = 120.0   # the checking time one submission may take in a run; the claims past it are checked in shards
+
+
+def overflow_indices(dims, threads, budget):
+    """The positions (0-based, in claims.csv order) of the claims past the checking time one submission may
+    take in a run (BATCH_MINUTES, since 2026-12-08). dims holds (N, t, v, k) for each claim, or None for one
+    that cannot be read. The cost of a claim is its predicted full check, or the budget per array for one
+    whose full check does not fit it (it is screened on a pull request). From the first claim that would go
+    past BATCH_MINUTES on, every claim is checked exactly in shards after the merge (certificate-check.yml),
+    as a claim too slow for the budget per array is: the pull request marks it deferred, and on main it is
+    entered only with that result. The first claim is never one of them. check_upgrades.py plans the same
+    claims, so the two always agree."""
+    import external_array as ea
+    used, out = 0.0, set()
+    for i, d in enumerate(dims):
+        if d is None:
+            continue
+        if out:
+            out.add(i)
+            continue
+        N, t, v, k = d
+        if ea.deferred(N, t, v, k, threads, budget):
+            cost = budget
+        else:
+            cost = max(predict_verify_seconds(N, t, v, k, threads, w) for w in (False, True))
+        if used > 0 and used + cost > BATCH_MINUTES * 60.0:
+            out.add(i)
+            continue
+        used += cost
+    return out
+
+
+def claim_dims(raw):
+    """(N, t, v, k) of a claims.csv record, or None when they are not integers"""
+    try:
+        return tuple(int(raw[x]) for x in ("N", "t", "v", "k"))
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 def sharded_after_merge(N, t, v, k, threads, budget):
     """True when the full check of this claim does not fit the budget per array: on main it is checked
     exactly in shards by certificate-check.yml (tools/check_upgrades.py, a plan of kind "claims"), the
@@ -1132,9 +1172,18 @@ def check_claim(cl, ctx, deadline):
                 f.write(text)
             budget = ctx["budget"]
             wild = any(None in row for row in rows)
-            slow = sharded_after_merge(N, t, v, k, ctx["threads"], budget)
+            slow = sharded_after_merge(N, t, v, k, ctx["threads"], budget) or bool(cl.get("overflow"))
             mode, why = full_or_screen(N, t, v, k, ctx["threads"], budget, ctx["window"],
                                        ctx["threshold"], wild)
+            if cl.get("overflow") and not ctx.get("apply"):
+                # past the checking time of one submission (overflow_indices): not checked here, and not
+                # a failure; after the merge it is checked exactly in shards, and enters only if that passes
+                cl["status"] = "deferred"
+                cl["notes_out"].append(
+                    "the arrays of this submission together need more than %d minutes of checking; this one "
+                    "and those after it are checked exactly in shards by certificate-check.yml after the "
+                    "merge, and enter the table only if that check passes" % int(BATCH_MINUTES))
+                mode = "none"
             if slow and ctx.get("apply"):
                 # on main a claim too slow for the budget is decided by its sharded exact check
                 # (certificate-check.yml), as for a deposit; a claim the shards could not take is screened
@@ -1878,6 +1927,9 @@ def main(argv=None):
         if not claims and not problems:
             problems.append("claims.csv has no claims")
 
+    over = overflow_indices([claim_dims(cl["raw"]) for cl in claims], ctx["threads"], ctx["budget"])
+    for i, cl in enumerate(claims):
+        cl["overflow"] = i in over
     for cl in claims:
         print("checking %s ..." % cl["raw"]["file"], file=sys.stderr, flush=True)
         check_claim(cl, ctx, deadline)
