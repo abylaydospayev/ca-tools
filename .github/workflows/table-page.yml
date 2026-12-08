@@ -73,7 +73,8 @@ env:
   # 2 threads (the budgets and the cost model of ca_verify were measured with 2).
   THREADS: "2"                  # THREADS and BUDGET_MINUTES must equal TABLE_THREADS and TABLE_BUDGET_MINUTES of certificate-check.yml
   BUDGET_MINUTES: "15"          # per array
-  TOTAL_BUDGET_MINUTES: "300"   # all submissions in this run
+  TOTAL_BUDGET_MINUTES: "300"   # every step that enters submissions, together, from the start of the job
+                                # (RUN_START); the rest of timeout-minutes (50) is for regenerating and committing
   SCREEN_THRESHOLD: "0"         # 0 is off. An array is screened when its predicted full check takes more than 40 percent of the budget (FULL_FRACTION in tools/check_submission.py). Until 2026-11-02 this was 5e10, a limit on C(k,t) * v^t
   GH_TOKEN: ${{ github.token }}
   BEFORE: ${{ github.event.before }}
@@ -87,6 +88,11 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
+      - name: Start the run clock
+        # one clock for every step that enters submissions, so the run always keeps time to regenerate and
+        # commit what it entered (before 2026-12-08 each step had its own budget, and a run could reach
+        # timeout-minutes and lose everything it had done)
+        run: echo "RUN_START=$(date +%s)" >> "$GITHUB_ENV"
       - name: Add the rows of merged submissions not yet in the table
         run: |
           : > applied.txt
@@ -104,7 +110,7 @@ jobs:
           cc -O3 -pthread -o ca_verify ca_verify.c
           cc -O2 -o tools/constant_rows tools/constant_rows.c
           stamp=$(git rev-parse --short HEAD)
-          start=$(date +%s)
+          start=$RUN_START
           # results of certificate-check.yml: the sharded exact checks of arrays too slow for the budget per
           # array (since 2026-12-07), passed with --exact-result; a submission waits until its result is saved
           gh api "repos/$GITHUB_REPOSITORY/actions/workflows/certificate-check.yml/runs?branch=main&per_page=50" \
@@ -134,7 +140,11 @@ jobs:
                 mkdir -p "$d"
                 gh run download "$run" --repo "$GITHUB_REPOSITORY" -n cert-results -D "$d" < /dev/null 2>/dev/null || true
               fi
-              if [ -f "$d/$slug/result.json" ]; then found="$d/$slug"; break; fi
+              # only a sharded result of this submission's claims (a run that checked something else, such
+              # as the exact check of a SCREENED row, keeps results of another kind under the same slug)
+              if [ -f "$d/$slug/result.json" ] && python3 -c 'import json, sys; r = json.load(open(sys.argv[1])); sys.exit(0 if r.get("kind") == "claims" and r.get("slug") == sys.argv[2] else 1)' "$d/$slug/result.json" "$slug"; then
+                found="$d/$slug"; break
+              fi
             done < cl_runs.txt
             exact=""
             [ -n "$found" ] && exact="--exact-result $found"
@@ -163,6 +173,11 @@ jobs:
               # ran out of run time part way through: not a failure, so no NOT_APPLIED.md; the next run tries again
               echo "::notice::$slug ran out of run time; it waits for the next run"
               echo "$slug" >> deferred.txt
+              continue
+            elif [ ! -f "out/$slug/report.md" ]; then
+              # the check stopped before it wrote its report: a fault of the run, not of the submission, so
+              # no NOT_APPLIED.md; the run's log says why, and the next run tries again
+              echo "::warning::the check of $slug stopped without a report (see the log); it was not added and waits for the next run"
               continue
             else
               echo "::warning::submission $slug did not pass on main and was not added; see the run summary"
@@ -208,6 +223,12 @@ jobs:
             --jq '.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")
                   | select(.head_repository.full_name == "'"$GITHUB_REPOSITORY"'") | "\(.id) \(.head_sha) \(.status)"' > dep_runs.txt || : > dep_runs.txt
           for slug in $slugs; do
+            left=$(( TOTAL_BUDGET_MINUTES - ($(date +%s) - RUN_START) / 60 ))
+            if [ "$left" -lt "$BUDGET_MINUTES" ]; then
+              echo "::notice::time budget used up; external submission $slug waits for the next run"
+              echo "$slug" >> deferred.txt
+              continue
+            fi
             found=""; busy=""
             last=$(git log -1 --format=%H -- "submissions/$slug" ":(exclude)submissions/$slug/NOT_APPLIED.md")
             while read -r run sha st; do
@@ -219,7 +240,9 @@ jobs:
                 mkdir -p "$d"
                 gh run download "$run" --repo "$GITHUB_REPOSITORY" -n cert-results -D "$d" < /dev/null 2>/dev/null || true
               fi
-              if [ -f "$d/$slug/result.json" ]; then found="$d/$slug"; break; fi
+              if [ -f "$d/$slug/result.json" ] && python3 -c 'import json, sys; r = json.load(open(sys.argv[1])); sys.exit(0 if r.get("kind") == "deposit" and r.get("slug") == sys.argv[2] else 1)' "$d/$slug/result.json" "$slug"; then
+                found="$d/$slug"; break
+              fi
             done < dep_runs.txt
             if [ -n "$busy" ]; then
               { echo "## external submission $slug: waiting"; echo "A certificate-check run on a commit that holds this submission's current files is still running; its result is used when it finishes."; } >> "$GITHUB_STEP_SUMMARY"
@@ -397,12 +420,29 @@ jobs:
           cc -O2 -o tools/constant_rows tools/constant_rows.c
           stamp=$(git rev-parse --short HEAD)
           for slug in $slugs; do
+            left=$(( TOTAL_BUDGET_MINUTES - ($(date +%s) - RUN_START) / 60 ))
+            if [ "$left" -lt "$BUDGET_MINUTES" ]; then
+              echo "::notice::time budget used up; construction submission $slug waits for the next run"
+              echo "$slug" >> deferred.txt
+              continue
+            fi
             added=$(git log --diff-filter=A --format=%H -n 1 -- "submissions/$slug/constructions.csv")
             pr=""
             [ -n "$added" ] && pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$added/pulls" --jq '.[0].number' 2>/dev/null || true)
             case "$pr" in ''|*[!0-9]*) pr="" ;; esac
-            if python3 tools/check_constructions.py "submissions/$slug" --table-dir table --ca-verify ./ca_verify \
-                 --threads "$THREADS" --pr "${pr:-main}" --out "out/con-$slug" --apply > /dev/null; then
+            rc=0
+            # the check stops itself when the run's time is used up (exit 3); timeout is the backstop for a
+            # single certificate that runs past it
+            timeout "$(( left + 5 ))m" python3 tools/check_constructions.py "submissions/$slug" --table-dir table \
+                 --ca-verify ./ca_verify --threads "$THREADS" --pr "${pr:-main}" --out "out/con-$slug" \
+                 --total-budget-minutes "$left" --apply > /dev/null || rc=$?
+            if [ "$rc" = 3 ] || [ "$rc" = 124 ] || [ ! -f "out/con-$slug/report.md" ]; then
+              # out of the run's time (or stopped without a report): not a failure, so no NOT_APPLIED.md
+              echo "::notice::construction submission $slug ran out of run time; it waits for the next run"
+              echo "$slug" >> deferred.txt
+              continue
+            fi
+            if [ "$rc" = 0 ]; then
               echo "$slug" >> applied_con.txt
               msg="Merged and added to the table: \`$slug\` (construction certificates checked again on main at $stamp)."
             else
