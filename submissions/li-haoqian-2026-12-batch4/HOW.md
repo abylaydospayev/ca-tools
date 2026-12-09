@@ -22,3 +22,8 @@ All starting arrays are from `chrispbsmolen/ca-tools` (`main` at `ea7b0e22fb7759
 
 ## Program:
 Custom C++20 missing-tuple guided tabu/SA post-optimization and column-extension solver, paired with an independent exact Python verifier checking all `C(k, t)` column `t`-sets and `v^t` tuples.
+
+
+AI tools used: yes
+
+(Added by the maintainer on 2026-12-08 from the text of pull request 230, which says "AI tools used: yes".)
