@@ -5,11 +5,18 @@ A request is a directory submissions/<slug>/ holding upgrade.csv and nothing els
 
     kind,sha256,credit,notes
 
-kind is "array" or "family". sha256 is the array_sha256 of a SCREENED array row (an array stored
+kind is "array", "family" or "construction". sha256 is the array_sha256 of a SCREENED array row (an array stored
 in table/arrays or kept in a deposit listed in table/EXTERNAL.csv) or the family_sha256 of a
 SCREENED covering perfect hash family (stored in table/certificates). credit names who asks for
 the check; the row keeps the credit, construction and builds_on of the SCREENED row. Anyone may
 ask.
+
+kind "construction" (since 2026-12-09): an array too large for ca_verify is checked by a construction certificate
+of tools/construction_cert.py instead. The certificate is a file *.cert.json in the request folder (the only other
+files the folder may hold) whose expected.array_sha256 is the row's array_sha256. The check runs every check of the
+certificate in one job and passes only when all pass and the rebuilt array has that sha256; the row is then entered
+as the constructions route enters one (tools/check_constructions.py): stamp "construction_cert ...", the certificate
+copied to table/constructions/<slug>/ and listed in table/constructions/CONSTRUCTIONS.csv.
 
 For every entry this script checks that the row exists, is SCREENED, is not retracted and has no
 VERIFIED row yet, and that its array or family can be retrieved, then plans the exact check: for
@@ -84,11 +91,19 @@ import check_certificates as ck  # noqa: E402
 import cphf_cert as cc  # noqa: E402
 import ca_shard_merge as sm  # noqa: E402
 import external_array as ea  # noqa: E402
+import construction_cert as ccert  # noqa: E402
 from cphf_cert import CertError  # noqa: E402
 import credit_text  # noqa: E402
 
 HEADER = ["kind", "sha256", "credit", "notes"]
-KINDS = ("array", "family")
+KINDS = ("array", "family", "construction")
+# the cost of a cyclo-1 coverage proof (construction_cert.check_cyclo_coverage, ca_verify on v + 1 pair units):
+# 0.19 ns per row per column set per thread, measured on the real CA(5318; 5, 2659, 3) cut to 200 to 400 columns on
+# a 2-core cloud machine (2026-12-09); COST_SAFETY of check_submission.py applies on top. Other construction kinds
+# have no model: one job of the whole shard time is reserved.
+CYCLO_NS_ROW_SET = 0.19
+# checks of a certificate left out of the pull request check (as tools/consistency.py leaves them out of its rebuild)
+LIGHT_SKIP = ("cyclo_coverage",)
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 CA_VERIFY_SRC = os.path.join(REPO, "ca_verify.c")
 CA_COUNT_SRC = os.path.join(REPO, "ca_count.c")
@@ -185,6 +200,30 @@ def original_credit(notes):
     return credit_text.credit(notes) or None
 
 
+def cert_files(sub):
+    return sorted(n for n in os.listdir(sub) if n.endswith(".cert.json")) if sub and os.path.isdir(sub) else []
+
+
+def find_certificate(sub, sha):
+    """the certificate of the request folder whose expected.array_sha256 is sha (kind construction)"""
+    found = []
+    for n in cert_files(sub):
+        path = os.path.join(sub, n)
+        if os.path.islink(path) or not os.path.isfile(path):
+            raise UpError("%s is not a regular file" % n)
+        try:
+            doc = json.load(open(path, encoding="utf-8"))
+        except ValueError as err:
+            raise UpError("%s is not valid JSON: %s" % (n, err))
+        if isinstance(doc, dict) and isinstance(doc.get("expected"), dict) and doc["expected"].get("array_sha256") == sha:
+            found.append(n)
+    if not found:
+        raise UpError("no *.cert.json in the request folder has expected.array_sha256 %s" % sha)
+    if len(found) > 1:
+        raise UpError("%d certificates in the request folder expect the array %s: %s" % (len(found), sha[:12], ", ".join(found)))
+    return found[0]
+
+
 def resolve(e, ctx, seen):
     """The SCREENED row an entry names and where its array or family is. Raises UpError."""
     kind = (e.get("kind") or "").strip()
@@ -193,15 +232,15 @@ def resolve(e, ctx, seen):
         if any(ch in (e.get(fld) or "") for ch in "\r\n"):
             raise UpError("field %s contains a line break" % fld)
     if kind not in KINDS:
-        raise UpError("kind %r is not 'array' or 'family'" % kind)
+        raise UpError("kind %r is not 'array', 'family' or 'construction'" % kind)
     if not HEX64.match(sha):
         raise UpError("sha256 %r is not 64 lower-case hex digits" % sha[:70])
     if not (e.get("credit") or "").strip():
         raise UpError("credit is empty: name who asks for the check (a real name, Rule 5)")
-    if (kind, sha) in seen:
-        raise UpError("the same %s is named twice in upgrade.csv" % kind)
+    if sha in {x for _, x in seen}:
+        raise UpError("the same sha256 is named twice in upgrade.csv")
     seen.add((kind, sha))
-    col = "array_sha256" if kind == "array" else "family_sha256"
+    col = "family_sha256" if kind == "family" else "array_sha256"
     named = [r for r in ctx["rows"] if (r.get(col) or "") == sha]
     if not named:
         raise UpError("no row of the table has %s %s" % (col, sha))
@@ -220,12 +259,12 @@ def resolve(e, ctx, seen):
         raise UpError("the SCREENED row's notes do not name its credit; ask the maintainer")
     t, v, k, N = int(r["t"]), int(r["v"]), int(r["k"]), int(r["N"])
     out = dict(kind=kind, sha=sha, row=r, t=t, v=v, k=k, N=N, credit=credit, asked_by=e["credit"].strip(),
-               notes=(e.get("notes") or "").strip())
-    if kind == "array":
+               notes=(e.get("notes") or "").strip(), sub=ctx.get("sub"))
+    if kind in ("array", "construction"):
         if r.get("family_sha256"):
             raise UpError("this SCREENED row is given by a covering perfect hash family; name its "
                           "family_sha256 %s with kind family" % r["family_sha256"])
-        if v > cs.CA_VERIFY_MAX_V or v ** t > (1 << 40) or v ** (t - 1) > cs.CA_VERIFY_MAX_VT1 or t < 2:
+        if kind == "array" and (v > cs.CA_VERIFY_MAX_V or v ** t > (1 << 40) or v ** (t - 1) > cs.CA_VERIFY_MAX_VT1 or t < 2):
             raise UpError("t = %d, v = %d is outside the range of ca_verify" % (t, v))
         man = [m for m in ctx["manifest"] if m["sha256"] == sha]
         ext = [x for x in ctx["external"] if x["sha256"] == sha]
@@ -251,6 +290,21 @@ def resolve(e, ctx, seen):
         else:
             raise UpError("the array is neither stored in table/arrays nor listed in table/EXTERNAL.csv, "
                           "so it cannot be retrieved here")
+        if kind == "construction":
+            fn = find_certificate(ctx.get("sub"), sha)
+            path = os.path.join(ctx["sub"], fn)
+            try:
+                c = ccert.load_certificate(path, ctx["table_dir"])
+            except ccert.CertError as err:
+                raise UpError("the certificate %s is malformed: %s" % (fn, err))
+            got = (c.get("t"), c.get("v"), c.get("exp_k"), c.get("exp_N"))
+            if got != (t, v, k, N):
+                raise UpError("the certificate %s expects CA(%s; %s, %s, %s), the row is CA(%d; %d, %d, %d)"
+                              % (fn, got[3], got[0], got[2], got[1], N, t, k, v))
+            out["source"]["cert"] = fn
+            out["construction_kind"] = c["kind"]
+            out["cert_params"] = c
+            out["where"] += "; certificate submissions/%s/%s (%s)" % (os.path.basename(ctx["sub"]), fn, c["kind"])
     else:
         lst = [c for c in ctx["certs"] if c.get("family_sha256") == sha]
         if not lst:
@@ -362,7 +416,35 @@ def array_has_wildcards(e, ctx):
     return False
 
 
+def construction_plan(e, a):
+    """one job running every check of the certificate. For cyclo-1 the coverage proof is estimated
+    (CYCLO_NS_ROW_SET); for another kind the whole shard time is reserved."""
+    c = e["cert_params"]
+    threads = a.runner_threads
+    if e["construction_kind"] == ccert.CYCLO_KIND:
+        t, v, K, N = c["t"], c["v"], c["cols"], e["N"]
+        units = range(1, v + 2) if v + 1 <= K - t + 1 else None
+        sets = sum(math.comb(K - 1 - b, t - 2) for b in units) if units else math.comb(K, t)
+        core_hours = cs.COST_SAFETY * sets * N * CYCLO_NS_ROW_SET * 1e-9 / 3600.0
+        wall = core_hours / min(4, threads)          # construction_cert runs ca_verify on at most 4 threads
+        est = "construction_cert %s, coverage proof of %d column sets on %d rows: about %.3g core-hours with the safety factor" % (
+            e["construction_kind"], sets, N, core_hours)
+    else:
+        wall, core_hours = a.shard_hours, a.shard_hours * threads
+        est = "construction_cert %s: no estimate for this kind; one job of at most %g hours is reserved" % (
+            e["construction_kind"], a.shard_hours)
+    exact = wall <= a.shard_hours
+    p = dict(method="construction_cert", shards=1 if exact else 0, exact=exact,
+                         shard_hours=wall if exact else None, threads=threads, core_hours=core_hours)
+    return p, est
+
+
 def plan_entry(e, ctx, exe, tmp, a, pool):
+    if e["kind"] == "construction":
+        p, est = construction_plan(e, a)
+        p = pool.take(p, False)
+        return dict(p, estimate_text=est, cert=e["source"]["cert"],
+                    file_sha256=ck.file_sha(os.path.join(ctx["sub"], e["source"]["cert"])))
     if e["kind"] == "array":
         wild = array_has_wildcards(e, ctx)
         if wild is None:
@@ -456,6 +538,7 @@ def form_light(sub, slug, a):
         items.append(dict(kind="(request)", passed=False, reasons=[failed]))
     else:
         ctx = load_ctx(a.table_dir)
+        ctx["sub"] = sub
         pool, seen = ck.Pool(a), set()
         with tempfile.TemporaryDirectory(prefix="caup-") as tmp:
             exe = None
@@ -469,13 +552,26 @@ def form_light(sub, slug, a):
                         if got != e["sha"]:
                             raise UpError("table/arrays/%s does not hash to %s" % (e["source"]["file"], e["sha"]))
                         c["lines"].append("the stored file hashes to the row's array_sha256")
+                    if e["kind"] == "construction":
+                        # the certificate is rebuilt here without its coverage proof (as tools/consistency.py
+                        # rebuilds a listed one), so that a certificate of another array is refused at once
+                        os.environ["CA_VERIFY"] = os.environ.get("CA_VERIFY") or build_ca_verify(tmp)
+                        res = ccert.run(os.path.join(sub, e["source"]["cert"]), None, table_dir=a.table_dir,
+                                        skip=LIGHT_SKIP)
+                        if not res["ok"]:
+                            raise UpError("the certificate is rejected by tools/construction_cert.py: %s" % "; ".join(
+                                "[%s] %s" % f for f in res["failures"][:4]))
+                        if res["sha256"] != e["sha"]:
+                            raise UpError("the certificate rebuilds the array %s, not the row's %s" % (res["sha256"][:16], e["sha"][:16]))
+                        c["lines"].append("the certificate rebuilds the row's array (checks %s passed; %s runs after the merge)"
+                                          % (", ".join(res["passed"]), ", ".join(res["skipped"]) or "nothing more"))
                     if e["kind"] == "family" and exe is None:
                         exe = ck.build(tmp)
                     p = plan_entry(e, ctx, exe, tmp, a, pool)
                     c["lines"].append(p["estimate_text"])
                     c["lines"].append("on merge: " + plan_text(e, p, a))
                     c["passed"] = True
-                except (UpError, CertError, ValueError, OSError) as err:
+                except (UpError, CertError, ccert.CertError, ValueError, OSError) as err:
                     ok = False
                     c["passed"] = False
                     c["reasons"].append(str(err))
@@ -517,6 +613,7 @@ def form_plan(sub, slug, a):
     plan = []
     if not failed:
         ctx = load_ctx(a.table_dir)
+        ctx["sub"] = sub
         pool, seen = ck.Pool(a), set()
         try:
             with tempfile.TemporaryDirectory(prefix="caup-") as tmp:
@@ -531,8 +628,8 @@ def form_plan(sub, slug, a):
                                      exact=p["exact"], core_hours=p["core_hours"], shard_hours=p["shard_hours"],
                                      threads=p.get("threads"), memory_gb=p.get("memory_gb"), split=p.get("split"),
                                      file_sha256=p.get("file_sha256"), affine=p.get("affine"),
-                                     text=plan_text(e, p, a)))
-        except (UpError, CertError, ValueError, OSError) as err:
+                                     cert=p.get("cert"), text=plan_text(e, p, a)))
+        except (UpError, CertError, ccert.CertError, ValueError, OSError) as err:
             plan, failed = [], str(err)
     doc = dict(slug=slug, kind="upgrade", failed=failed,
                budget=dict(runner_threads=a.runner_threads, runner_gb=a.runner_gb, max_shards=a.max_shards, shard_hours=a.shard_hours,
@@ -785,6 +882,22 @@ def run_task(sub, slug, doc, task, outdir, threads, table_dir, tmp, local_root=N
             body += "".join("# stderr: %s\n" % l for l in r.stderr.strip().splitlines()[:20])
         except (UpError, ea.ExtError, OSError, ValueError, UnicodeDecodeError) as err:
             code, body = 2, "# error: %s\n" % err
+    elif p["kind"] == "construction":
+        cert = os.path.join(sub, p["source"]["cert"])
+        if ck.file_sha(cert) != p["file_sha256"]:
+            raise SystemExit("the certificate changed since the plan was made")
+        os.environ["CA_VERIFY"] = build_ca_verify(tmp)
+        meta += ["# tool: %s" % ccert_tool(), "# certificate: %s" % p["source"]["cert"],
+                 "# certificate_sha256: %s" % p["file_sha256"], "# q: %d" % p["v"]]
+        try:
+            res = ccert.run(cert, None, table_dir=table_dir)
+            meta += ["# array_sha256: %s" % res["sha256"], "# construction: %s" % res["construction"],
+                     "# passed: %s" % ",".join(res["passed"]), "# skipped: %s" % ",".join(res["skipped"]),
+                     "# seconds: %.1f" % res["seconds"]]
+            body = "".join("# failure: [%s] %s\n" % (f[0], " ".join(str(f[1]).split())[:300]) for f in res["failures"])
+            code = 0 if res["ok"] else 1
+        except (ccert.CertError, OSError, ValueError, subprocess.CalledProcessError) as err:
+            code, body = 2, "# error: %s\n" % " ".join(str(err).split())[:300]
     else:
         exe = ck.build(tmp)
         fam = os.path.join(table_dir, "certificates", p["source"]["family_file"])
@@ -802,6 +915,10 @@ def run_task(sub, slug, doc, task, outdir, threads, table_dir, tmp, local_root=N
         f.write("\n".join(meta) + "\n" + body + "# exit: %d\n" % code)
     print("%s: exit %d, written to %s" % (task, code, path))
     return code
+
+
+def ccert_tool():
+    return hashlib.sha256(open(os.path.join(HERE, "construction_cert.py"), "rb").read()).hexdigest()[:12]
 
 
 def form_run(sub, slug, a):
@@ -834,6 +951,8 @@ def decide(p, texts):
     if not texts:
         return "incomplete", "no shard output (the jobs did not finish); the entry stays SCREENED"
     metas = [meta_of(x) for x in texts]
+    if p["kind"] == "construction":
+        return decide_construction(p, texts, metas)
     if p["kind"] == "array":
         for x in metas:
             if x.get("array_sha256") != p["sha256"]:
@@ -864,6 +983,40 @@ def decide(p, texts):
             res["uncovered"], ",".join(map(str, res["first"])))
     return "verified", ("cphfcheck %s, method %s in %d shard%s: %d units checked, uncovered 0" % (
         metas[0]["tool"], p["method"], res["m"], "" if res["m"] == 1 else "s", res["units"]))
+
+
+# a failure that names the machine rather than the certificate (tools/check_constructions.py ENV_FAULTS)
+ENV_FAULTS = ("cannot compile", "no C compiler", "No such file or directory", "failed (exit", "Permission denied")
+
+
+def decide_construction(p, texts, metas):
+    """verified only when the one job ran every check of the certificate, all passed, nothing was skipped, and
+    the rebuilt array has the row's sha256; failed when the certificate's own checks fail or it rebuilds another
+    array; incomplete otherwise (the entry stays SCREENED)"""
+    if len(texts) != 1:
+        return "incomplete", "%d job outputs, the plan has one; the entry stays SCREENED" % len(texts)
+    m, text = metas[0], texts[0]
+    if m.get("error"):
+        return "incomplete", "the job could not run the certificate (%s); the entry stays SCREENED" % m["error"]
+    if m.get("certificate_sha256") != p.get("file_sha256"):
+        return "incomplete", "the job ran another certificate file; the entry stays SCREENED"
+    fails = re.findall(r"^# failure: (.*)$", text, re.M)
+    if any(x in f for f in fails for x in ENV_FAULTS):
+        return "incomplete", "the job's machine could not run a check (%s); the entry stays SCREENED" % fails[0][:200]
+    if fails:
+        return "failed", "the certificate is rejected by tools/construction_cert.py: %s" % "; ".join(fails[:4])
+    if m.get("array_sha256") != p["sha256"]:
+        return "failed", ("the certificate rebuilds the array %s, not the row's %s"
+                          % ((m.get("array_sha256") or "?")[:16], p["sha256"][:16]))
+    if m.get("skipped"):
+        return "incomplete", "checks were skipped (%s); the entry stays SCREENED" % m["skipped"]
+    if not re.search(r"^# exit: 0$", text, re.M):
+        return "incomplete", "the job did not finish; the entry stays SCREENED"
+    p["detail"] = dict(tool=m.get("tool"), construction=m.get("construction"), passed=m.get("passed"),
+                       certificate=m.get("certificate"), certificate_sha256=m.get("certificate_sha256"))
+    return "verified", ("construction certificate %s (%s), tools/construction_cert.py %s: %s; the rebuilt array has the "
+                        "row's sha256" % (m.get("certificate"), m.get("construction"), m.get("tool"),
+                                          (m.get("passed") or "").replace(",", ", ")))
 
 
 def form_results(sub, slug, a):
@@ -928,6 +1081,9 @@ def comparison_text(ctx, e):
 
 
 def stamp_of(e, commit, date, machine, how, shards):
+    if e["kind"] == "construction":
+        tool = re.search(r"tools/construction_cert\.py ([0-9a-f]+)", how).group(1)
+        return "construction_cert %s %s %s (%s, exact)" % (tool, date, machine, e["construction_kind"])
     if e["kind"] == "array":
         return "ca_verify %s %s %s%s" % (commit, date, machine, " (exact, %d shards)" % shards if shards > 1 else "")
     tool = re.match(r"cphfcheck ([0-9a-f]+)", how).group(1)
@@ -939,7 +1095,7 @@ def enter(entries, ctx, slug, date):
     """Append the VERIFIED rows (and the listing of a family, the MANIFEST or EXTERNAL status of an
     array) for the entries that passed. entries: resolved entries with stamp, how."""
     table_dir = ctx["table_dir"]
-    trows, crows = [], []
+    trows, crows, lrows, copies = [], [], [], []
     man_update, ext_update = {}, {}
     for e in entries:
         r = e["row"]
@@ -951,6 +1107,14 @@ def enter(entries, ctx, slug, date):
         trows.append([r["t"], r["v"], r["k"], r["N"], "VERIFIED", r["source_id"], r["source_detail"],
                       r["snapshot_id"], r["array_sha256"], e["stamp"], date, "; ".join(notes), "", "",
                       r["construction"], r["builds_on"], r.get("family_sha256") or ""])
+        if e["kind"] == "construction":
+            fn = e["source"]["cert"]
+            passed = re.search(r": ([^;]*); the rebuilt array", e["how"]).group(1).replace(" ", "")
+            lrows.append(["%s/%s" % (slug, fn), r["t"], r["v"], r["k"], r["N"], e["construction_kind"],
+                          ck.file_sha(os.path.join(e["sub"], fn)), r["array_sha256"],
+                          "%s: %s" % (e["stamp"].split(" (")[0], passed.replace(",", ", ")),
+                          e["source"].get("file", "")])
+            copies.append((os.path.join(e["sub"], fn), os.path.join(table_dir, "constructions", slug, fn)))
         if e["kind"] == "family":
             c = e["listing"]
             crows.append([c["file"], r["t"], r["v"], r["k"], r["N"], c["family"], c["sha256"], c["array_sha256"],
@@ -960,9 +1124,17 @@ def enter(entries, ctx, slug, date):
                                      "above_table": "above_best"}[status], e["stamp"])
         else:
             ext_update[e["sha"]] = e["stamp"]
+    for src, dst in copies:
+        if os.path.exists(dst):
+            raise UpError("refusing to overwrite %s" % os.path.relpath(dst, os.path.dirname(table_dir)))
     tpath = os.path.join(table_dir, "ca_table.csv")
     eol = "\r\n" if b"\r\n" in open(tpath, "rb").read(4096) else "\n"
     cs.append_text(tpath, cs.table_csv_text(trows), eol)
+    for src, dst in copies:
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copyfile(src, dst)
+    if lrows:
+        cs.append_text(os.path.join(table_dir, "constructions", "CONSTRUCTIONS.csv"), cs.manifest_csv_text(lrows), "\n")
     if crows:
         cs.append_text(os.path.join(table_dir, "certificates", "CERTIFICATES.csv"), cs.manifest_csv_text(crows), "\n")
     if man_update:
@@ -1013,6 +1185,7 @@ def form_apply_result(sub, slug, a):
         items.append(dict(kind="(result)", passed=False,
                           reasons=["the certificate workflow did not pass this request; see its report"]))
     ctx = load_ctx(a.table_dir)
+    ctx["sub"] = sub
     plan = {p["index"]: p for p in res["plan"]["entries"]}
     done = {x["index"]: x for x in res.get("entries", [])}
     seen = set()
@@ -1041,7 +1214,7 @@ def form_apply_result(sub, slug, a):
             else:
                 c["verdict"] = "stays SCREENED"
             c["passed"] = True
-        except (UpError, CertError, ValueError, OSError) as err:
+        except (UpError, CertError, ccert.CertError, ValueError, OSError) as err:
             ok = False
             c["passed"] = False
             c["reasons"].append(str(err))
@@ -1068,6 +1241,7 @@ def form_local(sub, slug, a):
         print("FAIL: %s" % failed)
         return 1
     ctx = load_ctx(a.table_dir)
+    ctx["sub"] = sub
     ok, todo, seen = True, [], set()
     with tempfile.TemporaryDirectory(prefix="caup-") as tmp:
         for i, raw in enumerate(entries):
@@ -1079,6 +1253,8 @@ def form_local(sub, slug, a):
                     exe = ck.build(tmp)
                     pe = plan_entry(e, ctx, exe, tmp, a, ck.Pool(a))
                     p.update(method=pe["method"], file_sha256=pe["file_sha256"])
+                elif e["kind"] == "construction":
+                    p.update(method="construction_cert", file_sha256=ck.file_sha(os.path.join(sub, e["source"]["cert"])))
                 else:
                     p["method"] = "ca_verify"
                 doc = dict(tasks=["u%d-s0" % i], entries=[None] * i + [p])
@@ -1093,7 +1269,7 @@ def form_local(sub, slug, a):
                     e["how"] = how
                     e["stamp"] = stamp_of(e, cs.git_short_sha(), a.date or today(), cs.machine_tag(), how, 1)
                     todo.append(e)
-            except (UpError, CertError, ValueError, OSError) as err:
+            except (UpError, CertError, ccert.CertError, ValueError, OSError) as err:
                 ok = False
                 print("FAIL %s: %s" % (raw.get("sha256", "")[:12], err))
     if not ok:

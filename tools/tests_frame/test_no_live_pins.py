@@ -55,6 +55,10 @@ COPY_ONLY = {
 # (file relative to the repository, unit) -> why it may compare numbers while reading the live table.
 # A unit is "<module>" for the statements outside functions. Keep the reasons specific.
 ALLOW = {
+    ("tools/tests_upgrade/test_construction_upgrade.py", "test_request"):
+        "the numbers compared are exit statuses of check_upgrades.py (0, 1), counts of the one row, listing and "
+        "MANIFEST line the test itself enters into a copy of the table, and a 12-character prefix of the fixture's "
+        "own sha256; never a value of the live table",
     ("tools/tests_intake/test_intake.py", "test_claims"):
         "the numbers compared are exit statuses of check_submission.py (0 pass, 1 fail, 2 usage, 4 waits), never a "
         "value of the table; it enters a 9-row fixture array that is not in the table into hard-linked copies of it, "

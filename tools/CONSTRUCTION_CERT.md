@@ -1351,6 +1351,10 @@ a constant row of each is added after the others, as in Colbourn's arrays with v
 each s in the list, in that order, the plain rows with s added mod v; |shifts| p x p (default [0], the plain
 array). These are the cyclotomy shift arrays of U. Groemping (R package CAs, `cycshiftCA`; the principle by
 C. J. Colbourn, personal communication), for example CA(24172; 4, 6043, 6) with shifts [1, 2, 3, 4].
+`constant_rows_first` (true or false, default false, since 2026-12-09; only with a non-empty `constant_rows`)
+puts the constant rows before the others, as `cycshiftCA` writes some of its arrays, for example
+CA(5345; 5, 2671, 3): constant rows [0, 1, 2] first, then shifts [0, 1]. Only the order of the rows changes,
+so the array's sha256 does, and not what is covered.
 
 ### The checks
 
