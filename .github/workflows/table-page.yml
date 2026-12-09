@@ -54,6 +54,17 @@
 # is entered by a later run of this workflow like any upgrade request, so the submitter does not
 # need a second pull request.
 
+#
+# Kept checks (since 2026-12-09; tools/intake.py, submission-check.yml). The arrays of claims.csv and the certificates
+# of constructions.csv are no longer checked here. After the merge each submission is checked in a job of its own by
+# submission-check.yml, which keeps every verdict with the hash of the folder it read. Here the claims and the
+# constructions steps take that kept result (tools/intake.py find) and enter the submission with it (--kept,
+# --require-kept): ca_verify, the screen, the constant rows count and the construction rebuild do not run again; what
+# depends on the table (duplicates, withdrawn arrays, the comparison, builds_on) is decided again, as before. A
+# submission without a usable kept result waits, and its check is started; after three failed checks since the folder
+# last changed, the run turns red and names it (never NOT_APPLIED.md: the fault is not the submission's). If main moved
+# while this run saved, nothing is pushed and a new run starts from the newest main; nothing is lost, the checks are kept.
+
 name: Table page
 
 on:
@@ -172,6 +183,13 @@ jobs:
               echo "$slug" >> deferred.txt
               continue
             fi
+            # the check of this submission's arrays, made in its own job (submission-check.yml) and kept
+            k=$(python3 tools/intake.py find "$slug" --part claims --dest kept --start)
+            case "$k" in
+              "kept "*) set -- $k; keptrun=$2; kept="--kept $3/claims.json --kept-run $2 --require-kept" ;;
+              "give-up "*) echo "::error::submission $slug: ${k#give-up }"; echo "$slug" >> intake_errors.txt; continue ;;
+              *) { echo "## submission $slug: waiting"; echo "${k#wait }"; } >> "$GITHUB_STEP_SUMMARY"; continue ;;
+            esac
             found=""; busy=""
             last=$(git log -1 --format=%H -- "submissions/$slug" ":(exclude)submissions/$slug/NOT_APPLIED.md")
             while read -r run sha st; do
@@ -197,7 +215,14 @@ jobs:
                  --budget-minutes "$BUDGET_MINUTES" --total-budget-minutes "$left" \
                  --screen-threshold "$SCREEN_THRESHOLD" --pr "${pr:-main}" --stamp-version "$stamp" \
                  --raw-base "https://github.com/$GITHUB_REPOSITORY/raw/$(git rev-parse HEAD)" \
-                 --out "out/$slug" $exact --apply > /dev/null || rc=$?
+                 --out "out/$slug" $exact $kept --apply > /dev/null || rc=$?
+            if [ "$rc" = 4 ] && grep -q "no kept check of this array yet" "out/$slug/report.md" 2>/dev/null; then
+              # the kept check lacks a verdict this save needs (the table changed between the check and now):
+              # check the folder again on the newest main
+              k=$(python3 tools/intake.py find "$slug" --part claims --dest kept --start --newer-than "$keptrun")
+              { echo "## submission $slug: waiting"; echo "Its kept check (run $keptrun) lacks a verdict; ${k#wait }"; } >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
             if [ "$rc" = 4 ]; then
               # an array too slow for the budget per array waits for its sharded exact check: not a failure;
               # certificate-check.yml starts this workflow again when the result is saved
@@ -234,7 +259,7 @@ jobs:
               mkdir -p "$RUNNER_TEMP/comments" && cp c.md "$RUNNER_TEMP/comments/$pr.$slug.md"   # posted after the push
             fi
           done
-          rm -rf ca_verify c.md clres cl_runs.txt
+          rm -rf ca_verify c.md clres cl_runs.txt kept
       - name: Add the arrays of merged external submissions (deposits) not yet in the table
         # submissions/<slug>/external.csv names arrays kept in a public deposit (submissions/README.md,
         # "Arrays above 50 MiB"). The pull request check only says that they will be checked. Here, on
@@ -477,15 +502,24 @@ jobs:
             pr=""
             [ -n "$added" ] && pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$added/pulls" --jq '.[0].number' 2>/dev/null || true)
             case "$pr" in ''|*[!0-9]*) pr="" ;; esac
+            k=$(python3 tools/intake.py find "$slug" --part constructions --dest kept --start)
+            case "$k" in
+              "kept "*) set -- $k; keptrun=$2; kept="--kept $3/constructions --kept-run $2 --require-kept" ;;
+              "give-up "*) echo "::error::construction submission $slug: ${k#give-up }"; echo "$slug" >> intake_errors.txt; continue ;;
+              *) { echo "## construction submission $slug: waiting"; echo "${k#wait }"; } >> "$GITHUB_STEP_SUMMARY"; continue ;;
+            esac
             rc=0
-            # a long proof does not hold back what this run has entered: it gets CERT_MINUTES, and all the time
-            # there is in a run that has entered nothing else, and in every third run
-            if [ -s applied.txt ] && [ $(( GITHUB_RUN_NUMBER % 3 )) -ne 0 ] && [ "$left" -gt "$CERT_MINUTES" ]; then left=$CERT_MINUTES; fi
             # the check stops itself when the run's time is used up (exit 3); timeout is the backstop for a
             # single certificate that runs past it
             timeout "$(( left + 5 ))m" python3 tools/check_constructions.py "submissions/$slug" --table-dir table \
                  --ca-verify ./ca_verify --threads "$THREADS" --pr "${pr:-main}" --out "out/con-$slug" \
-                 --total-budget-minutes "$left" --apply > /dev/null || rc=$?
+                 --total-budget-minutes "$left" $kept --apply > /dev/null || rc=$?
+            if [ "$rc" = 4 ]; then
+              # the kept check lacks a certificate this save needs: check the folder again on the newest main
+              k=$(python3 tools/intake.py find "$slug" --part constructions --dest kept --start --newer-than "$keptrun")
+              { echo "## construction submission $slug: waiting"; echo "Its kept check (run $keptrun) lacks a certificate; ${k#wait }"; } >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
             if [ "$rc" = 3 ] || [ "$rc" = 124 ] || [ ! -f "out/con-$slug/report.md" ]; then
               # out of the run's time (or stopped without a report): not a failure, so no NOT_APPLIED.md
               echo "::notice::construction submission $slug ran out of run time; it waits for the next run"
@@ -506,7 +540,7 @@ jobs:
               mkdir -p "$RUNNER_TEMP/comments" && cp c.md "$RUNNER_TEMP/comments/$pr.$slug.md"   # posted after the push
             fi
           done
-          rm -f ca_verify c.md
+          rm -rf ca_verify c.md kept
       - name: Regenerate table/derived.csv (sizes that follow by published constructions)
         run: python3 tools/derive_table.py
       - name: Record the priority dates of submissions named by rows (table/priority.csv)
@@ -546,6 +580,7 @@ jobs:
           [ "$rc" = 10 ] && gh workflow run table-page.yml --repo "$GITHUB_REPOSITORY" --ref main -f one=yes
           exit 1
       - name: Commit what changed
+        id: commit
         run: |
           git add docs/index.html docs/derived.html table/wanted.csv table/lower_bounds.csv table/README.md table/ca_table.rda table/ca_table.csv table/MANIFEST.csv table/arrays table/derived.csv table/ca_frame.csv table/source_changes.csv table/ca_table.csv.gz table/certificates table/EXTERNAL.csv table/constant_rows.csv table/constructions table/priority.csv
           git add submissions/*/NOT_APPLIED.md 2>/dev/null || true
@@ -562,19 +597,25 @@ jobs:
           else
             git commit -q -m "Regenerate table page, counts and R data file"
           fi
-          for i in 1 2 3; do
-            if git pull --rebase -q && git push; then
-              while read -r s; do
-                [ -n "$s" ] || continue
-                gh workflow run certificate-check.yml --repo "$GITHUB_REPOSITORY" --ref main -f slug="$s" \
-                  || echo "::warning::could not start certificate-check.yml for $s; start it by hand (Run workflow, slug $s)"
-              done < queued.txt
-              exit 0
-            fi
-            sleep 10
-          done
-          exit 1
+          # Only onto the main this run started from. If main moved meanwhile (a merge, a credit fix), the files this
+          # run regenerated are not those of the newest table, so nothing is pushed and a new run starts from the newest
+          # main; the checks are kept, so it takes minutes. (Until 2026-12-09 this rebased, which could push generated
+          # files that did not match the table.)
+          if ! git push -q origin HEAD:main; then
+            echo "::notice::main moved while this run saved; nothing pushed, a new run starts from the newest main"
+            echo "pushed=no" >> "$GITHUB_OUTPUT"
+            gh workflow run table-page.yml --repo "$GITHUB_REPOSITORY" --ref main \
+              || { echo "::error::could not start the next run; start Table page by hand (Run workflow)"; exit 1; }
+            exit 0
+          fi
+          echo "pushed=yes" >> "$GITHUB_OUTPUT"
+          while read -r s; do
+            [ -n "$s" ] || continue
+            gh workflow run certificate-check.yml --repo "$GITHUB_REPOSITORY" --ref main -f slug="$s" \
+              || echo "::warning::could not start certificate-check.yml for $s; start it by hand (Run workflow, slug $s)"
+          done < queued.txt
       - name: Tell the pull requests (only now that it is in the table)
+        if: steps.commit.outputs.pushed != 'no'
         run: |
           for f in "$RUNNER_TEMP"/comments/*.md; do
             [ -f "$f" ] || continue
@@ -582,14 +623,14 @@ jobs:
             gh pr comment "$pr" --repo "$GITHUB_REPOSITORY" --body-file "$f" || true
           done
       - name: Build the website from main
-        if: success()
+        if: success() && steps.commit.outputs.pushed != 'no'
         # since 2026-12-08: site.yml used to start on workflow_run, which GitHub does not send for a run that the bot
         # started itself (runs 571, 572 and 574 saved the table and the website did not follow)
         run: |
           gh workflow run site.yml --repo "$GITHUB_REPOSITORY" --ref main \
             || echo "::warning::could not start site.yml; start Site by hand (Run workflow)"
       - name: Start another run for submissions left over for lack of time
-        if: success()
+        if: success() && steps.commit.outputs.pushed != 'no'
         run: |
           # a push made with GITHUB_TOKEN starts no workflow, so without this the deferred
           # submissions would wait for the next merge
@@ -600,3 +641,10 @@ jobs:
             gh workflow run table-page.yml --repo "$GITHUB_REPOSITORY" --ref main -f one="$ONE" \
               || echo "::warning::could not start the next run; start Table page by hand (Run workflow)"
           fi
+      - name: Submissions whose check keeps failing
+        # after everything else, so that what this run entered is saved first
+        if: success()
+        run: |
+          [ -s intake_errors.txt ] || exit 0
+          echo "::error::the check of these submissions failed three times since their folders last changed: $(tr '\n' ' ' < intake_errors.txt)(see the runs of Submission check)"
+          exit 1

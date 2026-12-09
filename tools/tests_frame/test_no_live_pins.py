@@ -55,6 +55,14 @@ COPY_ONLY = {
 # (file relative to the repository, unit) -> why it may compare numbers while reading the live table.
 # A unit is "<module>" for the statements outside functions. Keep the reasons specific.
 ALLOW = {
+    ("tools/tests_intake/test_intake.py", "test_claims"):
+        "the numbers compared are exit statuses of check_submission.py (0 pass, 1 fail, 2 usage, 4 waits), never a "
+        "value of the table; it enters a 9-row fixture array that is not in the table into hard-linked copies of it, "
+        "and compares the two copies with each other",
+    ("tools/tests_intake/test_intake.py", "test_constructions"):
+        "the numbers compared are exit statuses of check_constructions.py (0, 4) and the count of the three "
+        "certificates of smolen-2026-11-engine-products-1, whose rows it removes from copies of the table and enters "
+        "again; it compares the two copies with each other, never a value of the live table",
     ("tools/tests_credit/test_credit_text.py", "<module>"):
         "a scan of the credit text of every live row for faults: the number of faults is 0, and at least 49 "
         "rows have a semicolon inside parentheses (a lower bound; rows are never removed)",

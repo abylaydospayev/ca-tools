@@ -1,0 +1,137 @@
+# Check each merged submission in a job of its own, and keep the result (since 2026-12-09; tools/intake.py).
+#
+# Runs after a push to main that changes a submission folder, and by hand for one submission (Run workflow, slug).
+# For every folder of the push whose claims.csv or constructions.csv is not in the table yet (and that has no
+# NOT_APPLIED.md), one job runs tools/intake.py check: the checkers of this commit (tools/check_submission.py,
+# tools/check_constructions.py) in --verify-only mode. The job writes nothing to the repository. It keeps, as the
+# artifact kept-<slug>, the verdict of every array (and every rebuilt construction array that is stored) with the
+# hash of the folder it read. Then it starts table-page.yml, whose save step enters the submission with those
+# verdicts: the arrays are not checked again there, and what depends on the table is decided again.
+#
+# Everything that runs is the code of main at the pushed commit (trusted, reviewed before the merge); the submission's
+# files are read as data. A pull request runs its own copy of the workflows, so table-page.yml uses only results of
+# this workflow made on main by a push or by hand (tools/intake.py find), as for certificate-check.yml.
+#
+# A job that fails (a crash, a run out of time, a fault of the machine) keeps nothing. table-page.yml starts the check
+# again when it finds no kept result, and after three failed tries since the folder last changed it turns red and
+# names the submission. A failure is never blamed on the submission: no NOT_APPLIED.md is written for it.
+#
+# Arrays too slow for the budget per array are still checked exactly in shards by certificate-check.yml (unchanged).
+# Deposits (external.csv), certificates (certificates.csv) and upgrade requests are not part of this workflow yet.
+
+name: Submission check
+run-name: Submission check ${{ github.event.inputs.slug || github.sha }}
+
+on:
+  push:
+    branches: [main]
+    paths: ["submissions/**"]
+  workflow_dispatch:
+    inputs:
+      slug:
+        description: "submission folder name (submissions/<slug>)"
+        required: true
+
+permissions:
+  contents: read
+  actions: write          # to start table-page.yml when the results are kept
+
+concurrency:
+  group: submission-check-${{ github.event.inputs.slug || github.sha }}
+  cancel-in-progress: false
+
+env:
+  # the budget per array of table-page.yml (THREADS, BUDGET_MINUTES there): the same decisions as the table workflow
+  # made before 2026-12-09 (full check or screen, or left to the sharded check of certificate-check.yml)
+  THREADS: "2"
+  BUDGET_MINUTES: "15"
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  find:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      slugs: ${{ steps.find.outputs.slugs }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # history without file contents: git diff of the push needs the commits only
+          filter: blob:none
+          persist-credentials: false
+          sparse-checkout: |
+            /tools/
+            /table/ca_table.csv
+            /submissions/*/*.csv
+            /submissions/*/NOT_APPLIED.md
+          sparse-checkout-cone-mode: false
+      - name: The submissions to check
+        id: find
+        env:
+          BEFORE: ${{ github.event.before }}
+          INPUT_SLUG: ${{ github.event.inputs.slug }}
+        run: |
+          if [ -n "$INPUT_SLUG" ]; then
+            cand="$INPUT_SLUG"
+          elif [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            cand=$(git diff --name-only "$BEFORE" HEAD -- submissions | sed -n 's#^submissions/\([^/]*\)/.*#\1#p' | sort -u)
+          else
+            cand=""
+          fi
+          slugs=""
+          for slug in $cand; do
+            case "$slug" in example|*[!A-Za-z0-9._-]*) continue ;; esac
+            p=$(python3 tools/intake.py parts "$slug" 2>/dev/null || true)
+            if [ -z "$p" ]; then echo "$slug: nothing to check (in the table, NOT_APPLIED.md, or no claims.csv or constructions.csv)"; continue; fi
+            echo "$slug: $p"
+            slugs="$slugs $slug"
+          done
+          python3 -c 'import json, sys; print("slugs=" + json.dumps(sys.argv[1:]))' $slugs >> "$GITHUB_OUTPUT"
+
+  check:
+    needs: find
+    if: needs.find.outputs.slugs != '' && needs.find.outputs.slugs != '[]'
+    name: check ${{ matrix.slug }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        slug: ${{ fromJSON(needs.find.outputs.slugs) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # the last change of the folder (tools/intake.py); history without old file contents
+          filter: blob:none
+          persist-credentials: false
+          sparse-checkout: |
+            /*
+            !/submissions/*
+            /submissions/*.txt
+            /submissions/*.md
+            /submissions/${{ matrix.slug }}/
+          sparse-checkout-cone-mode: false
+      - name: Check, and keep the verdicts
+        env:
+          SLUG: ${{ matrix.slug }}
+        run: |
+          case "$SLUG" in *[!A-Za-z0-9._-]*) exit 2 ;; esac
+          cc -O3 -pthread -o ca_verify ca_verify.c
+          timeout 330m python3 tools/intake.py check "$SLUG" --out "kept/$SLUG" --threads "$THREADS" --budget-minutes "$BUDGET_MINUTES"
+          for r in kept/"$SLUG"/report-*/report.md; do [ -f "$r" ] && cat "$r" >> "$GITHUB_STEP_SUMMARY"; done
+      - uses: actions/upload-artifact@v4
+        # only a job that finished keeps a result; tools/intake.py find also checks result.json (complete, folder hash)
+        with:
+          name: kept-${{ matrix.slug }}
+          path: kept/${{ matrix.slug }}/
+          retention-days: 90
+
+  save:
+    needs: [find, check]
+    if: always() && needs.find.outputs.slugs != '' && needs.find.outputs.slugs != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Start the table workflow (it enters what passed; a failed check is started again from there)
+        run: gh workflow run table-page.yml --repo "$GITHUB_REPOSITORY" --ref main
