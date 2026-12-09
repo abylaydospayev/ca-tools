@@ -1,0 +1,4 @@
+kind,sha256,credit,notes
+construction,aa0fd73e9c15ba341d05ff7815cbf59c900f85a4582afd5d2806ef6000204770,Christopher Smolen,"proved by its cyclo-1 construction certificate CA_5318_5_2659_3.cert.json (shifts [0, 1]); too large for ca_verify"
+construction,119cce5efb0e3e91d5986df208524664157ccf15e2578399ca85bf993031dc7c,Christopher Smolen,"proved by its cyclo-1 construction certificate CA_5345_5_2671_3.cert.json (constant rows [0, 1, 2] first, shifts [0, 1]); too large for ca_verify"
+construction,ab1bc065fbe423035e419427a701bad838feb3474b1ded51c968924503fdaa89,Christopher Smolen,"proved by its cyclo-1 construction certificate CA_5369_5_2683_3.cert.json (constant rows [0, 1, 2] first, shifts [0, 1]); too large for ca_verify"
