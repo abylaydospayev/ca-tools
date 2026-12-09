@@ -110,6 +110,9 @@ def main():
               "a folder with certificates and claims: one after the other, then nothing (%s)" % got)
 
     y = open(os.path.join(ROOT, ".github", "workflows", "table-page.yml"), encoding="utf-8").read()
+    site = open(os.path.join(ROOT, ".github", "workflows", "site.yml"), encoding="utf-8").read()
+    check("gh workflow run site.yml" in y and "workflow_run" not in site,
+          "every successful table run starts the website build itself (a bot-started run sends no workflow_run)")
     check(y.count("gh pr comment") == 1 and y.index("gh pr comment") > y.index("git push"),
           "table-page.yml comments on a pull request only after the push")
     loops = len(re.findall(r"^          for slug in \$(?:slugs|pending); do$", y, re.M))

@@ -581,6 +581,13 @@ jobs:
             pr=$(basename "$f"); pr=${pr%%.*}
             gh pr comment "$pr" --repo "$GITHUB_REPOSITORY" --body-file "$f" || true
           done
+      - name: Build the website from main
+        if: success()
+        # since 2026-12-08: site.yml used to start on workflow_run, which GitHub does not send for a run that the bot
+        # started itself (runs 571, 572 and 574 saved the table and the website did not follow)
+        run: |
+          gh workflow run site.yml --repo "$GITHUB_REPOSITORY" --ref main \
+            || echo "::warning::could not start site.yml; start Site by hand (Run workflow)"
       - name: Start another run for submissions left over for lack of time
         if: success()
         run: |
