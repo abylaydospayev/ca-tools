@@ -122,6 +122,8 @@ jobs:
         run: python3 tools/tests_consistency/test_not_applied.py
       - name: Decisions of a table run (tools/table_run.py, table-page.yml)
         run: python3 tools/tests_table_run/test_table_run.py
+      - name: Kept checks (tools/intake.py, submission-check.yml, --verify-only and --kept)
+        run: python3 tools/tests_intake/test_intake.py
       - name: Construction kinds
         run: python3 tools/tests_construction/test_kinds.py
       - name: Self-test of the submission check

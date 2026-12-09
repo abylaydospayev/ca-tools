@@ -1030,6 +1030,249 @@ def frame_effect_text(c):
     return s
 
 
+# ---------------------------------------------------------------------------
+# Kept verdicts (since 2026-12-09). After a merge, .github/workflows/submission-check.yml checks every new
+# submission in a job of its own (--verify-only) and keeps the verdict of each array (--keep-out), with the hash
+# of the submission folder it read (tools/intake.py). The save step of table-page.yml enters the submission with
+# those verdicts (--kept, --require-kept): whether an array is a covering array does not depend on the table, so
+# it is not checked again; what does (duplicates, withdrawn arrays, the comparison, builds_on) is decided again.
+# ---------------------------------------------------------------------------
+
+KEPT_FORMAT = "kept-claims-1"
+# failures of the array itself, kept like a pass; any other failure (a run out of time, a ca_verify error) is
+# not kept, and the next check job tries again
+KEPT_FAILURES = ("NOT A COVERING ARRAY", "full verification did not finish", "screen did not finish")
+# a time limit is the array's only when the run had the time: a claim cut short by the submission's total budget
+# ("not checked: total time budget exhausted") is not kept
+
+
+def keepable_failure(reason):
+    return reason.startswith(KEPT_FAILURES)
+
+
+def verdict_of(cl, t, v, k, N, outcome, reason, notes):
+    return dict(t=t, v=v, k=k, N=N, outcome=outcome, reason=reason, status=cl.get("status"),
+                screen=cl.get("screen"), uncovered=cl.get("uncovered"), counted=cl.get("counted"),
+                constant_rows=cl.get("constant_rows"), constant_rows_why=cl.get("constant_rows_why"),
+                seconds={x: round(y, 3) for x, y in (cl.get("seconds") or {}).items()}, notes=list(notes))
+
+
+def load_kept(path, slug):
+    """{array sha256: verdict} from a file written by --keep-out for this submission"""
+    d = json.load(open(path, encoding="utf-8"))
+    if d.get("format") != KEPT_FORMAT or d.get("slug") != slug:
+        raise SystemExit("%s is not a kept check of the claims of %s" % (path, slug))
+    return d["arrays"]
+
+
+def kept_verdict(ctx, sha, t, v, k, N):
+    kept = ctx.get("kept")
+    kv = kept.get(sha) if kept else None
+    if kv is None or (kv.get("t"), kv.get("v"), kv.get("k"), kv.get("N")) != (t, v, k, N):
+        return None
+    return kv
+
+
+def use_kept(cl, kv, ctx):
+    """the outcome of verify_array, from a kept verdict"""
+    for x in ("screen", "uncovered", "counted", "constant_rows", "constant_rows_why"):
+        cl[x] = kv.get(x)
+    cl["seconds"].update(kv.get("seconds") or {})
+    cl["predicted_seconds"] = predict_verify_seconds(cl["N"], cl["t"], cl["v"], cl["k"], ctx["threads"])
+    cl["notes_out"].extend(kv.get("notes") or [])
+    cl["notes_out"].append("checked in its own job after the merge (submission-check.yml%s); not checked again here"
+                           % (", run %s" % ctx["kept_run"] if ctx.get("kept_run") else ""))
+    if kv.get("outcome") == "fail":
+        raise ClaimError(kv.get("reason") or "the kept check failed")
+    if kv.get("status") not in ("verified", "screened"):
+        raise ClaimError("the kept check has status %r" % kv.get("status"))
+    cl["status"] = kv["status"]
+
+
+def write_kept(path, slug, claims):
+    arrays = {}
+    for c in claims:
+        if c.get("verdict") and c.get("sha256"):
+            arrays[c["sha256"]] = c["verdict"]
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(dict(format=KEPT_FORMAT, slug=slug, arrays=arrays,
+                       lines={c["sha256"]: c["line"] for c in claims if c.get("verdict") and c.get("sha256")}),
+                  f, indent=1, sort_keys=True)
+        f.write("\n")
+    return arrays
+
+
+def verify_array(cl, ctx, deadline, rows, text, sha, t, v, k, N):
+    """ca_verify (full or screen) and the constant rows count of one claim; fills cl["status"] and its kin.
+    With ctx["verify_only"] (the check job) the verdict is recorded in cl["verdict"] to be kept; an array too
+    slow for the budget is left to its sharded exact check (status "sharded"). With ctx["require_kept"] (the save
+    step) an array without a kept verdict is not checked here: it waits (status "waiting")."""
+    slow0 = sharded_after_merge(N, t, v, k, ctx["threads"], ctx["budget"]) or bool(cl.get("overflow"))
+    if ctx.get("verify_only") and slow0:
+        cl["status"] = "sharded"
+        cl["notes_out"].append("too slow for the budget per array: checked exactly in shards by certificate-check.yml")
+        return
+    if ctx.get("require_kept") and not slow0:
+        cl["status"] = "waiting"
+        cl["notes_out"].append("no kept check of this array yet (submission-check.yml); the submission waits, "
+                               "nothing is added and nothing rejected")
+        return
+    n0 = len(cl["notes_out"])
+    try:
+        with tempfile.TemporaryDirectory(prefix="casub-") as tmp:
+            canon_path = os.path.join(tmp, "canon.txt")
+            with open(canon_path, "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+            budget = ctx["budget"]
+            wild = any(None in row for row in rows)
+            slow = sharded_after_merge(N, t, v, k, ctx["threads"], budget) or bool(cl.get("overflow"))
+            mode, why = full_or_screen(N, t, v, k, ctx["threads"], budget, ctx["window"],
+                                       ctx["threshold"], wild)
+            if cl.get("overflow") and not ctx.get("apply"):
+                # past the checking time of one submission (overflow_indices): not checked here, and not
+                # a failure; after the merge it is checked exactly in shards, and enters only if that passes
+                cl["status"] = "deferred"
+                cl["notes_out"].append(
+                    "the arrays of this submission together need more than %d minutes of checking; this one "
+                    "and those after it are checked exactly in shards by certificate-check.yml after the "
+                    "merge, and enter the table only if that check passes" % int(BATCH_MINUTES))
+                mode = "none"
+            if slow and ctx.get("apply"):
+                # on main a claim too slow for the budget is decided by its sharded exact check
+                # (certificate-check.yml), as for a deposit; a claim the shards could not take is screened
+                ex = ctx.get("exact")
+                if ex is None:
+                    cl["status"] = "waiting"
+                    cl["notes_out"].append("checked exactly in shards by certificate-check.yml; no result of it "
+                                           "yet, so the submission waits (nothing is added, nothing rejected)")
+                    mode = "none"
+                elif sha in ex:
+                    outcome, how = ex[sha]
+                    if outcome == "failed":
+                        raise ClaimError(how)
+                    if outcome != "verified":
+                        raise ClaimError("the sharded exact check did not complete (%s); start "
+                                         "certificate-check.yml for this submission again" % how)
+                    cl["status"] = "verified"
+                    cl["sharded"] = how
+                    cl["notes_out"].append("sharded exact check on main: " + how)
+                    mode = "none"
+            cl["predicted_seconds"] = predict_verify_seconds(N, t, v, k, ctx["threads"], wild)
+            if mode == "screen":
+                cl["notes_out"].append(why)
+            if mode == "full":
+                left = deadline() - time.monotonic()
+                if left <= 0:
+                    raise ClaimError("not checked: total time budget exhausted")
+                r = run_ca_verify(ctx["ca_verify"], canon_path, t, v,
+                                  ctx["threads"], min(budget, left))
+                cl["seconds"]["verify"] = r["seconds"]
+                cl["counted"] = r["stderr"].startswith("ca_verify stopped")
+                if r["outcome"] == "verified":
+                    cl["status"] = "verified"
+                elif r["outcome"] == "gaps":
+                    if r["missing"]:
+                        cols, tup = r["missing"][0]
+                        cl["uncovered"] = dict(columns=cols, tuple=tup)
+                    raise ClaimError("NOT A COVERING ARRAY at strength %d: %s"
+                                     % (t, r["summary"].replace(
+                                         "NOT A COVERING ARRAY: ", "")))
+                elif r["outcome"] == "error":
+                    raise ClaimError("ca_verify error: %s" % (r["stderr"] or r["summary"]))
+                else:
+                    if k <= ctx["window"]:
+                        if not (slow and not ctx.get("apply")):
+                            raise ClaimError("full verification did not finish within "
+                                             "%s and the array is too narrow to "
+                                             "screen" % fmt_secs(min(budget, left)))
+                        # too slow to check here and too narrow to screen, and not a failure: after
+                        # the merge it is checked exactly in shards (certificate-check.yml), and it
+                        # enters only if that check passes
+                        cl["status"] = "deferred"
+                        cl["notes_out"].append(
+                            "the full check did not finish in the budget and the array is too narrow to "
+                            "screen; after the merge it is checked exactly in shards by "
+                            "certificate-check.yml, and it enters the table only if that check passes")
+                    else:
+                        cl["notes_out"].append("full verification did not finish "
+                                               "within %s; fell back to the screen"
+                                               % fmt_secs(min(budget, left)))
+                        mode = "screen"
+            if mode == "screen":
+                wins = screen_windows(k, sha, ctx["windows"], ctx["window"])
+                screen_start = time.monotonic()
+                stop_at = min(screen_start + budget, deadline())
+                sub_path = os.path.join(tmp, "window.txt")
+                for wi, cols in enumerate(wins, 1):
+                    left = stop_at - time.monotonic()
+                    if left <= 0:
+                        if slow and not ctx.get("apply"):
+                            cl["status"] = "deferred"
+                            cl["notes_out"].append(
+                                "the screen did not finish in the budget (%d of %d windows); after the merge "
+                                "this array is checked exactly in shards by certificate-check.yml, and it "
+                                "enters the table only if that check passes" % (wi - 1, len(wins)))
+                            break
+                        raise ClaimError("screen did not finish: %d of %d windows "
+                                         "done when the budget ran out"
+                                         % (wi - 1, len(wins)))
+                    with open(sub_path, "w", encoding="utf-8", newline="\n") as f:
+                        for row in rows:
+                            f.write(" ".join("NA" if row[c] is None else str(row[c])
+                                             for c in cols) + "\n")
+                    r = run_ca_verify(ctx["ca_verify"], sub_path, t, v,
+                                      ctx["threads"], left)
+                    if r["outcome"] == "gaps":
+                        if r["missing"]:
+                            wc, tup = r["missing"][0]
+                            cl["uncovered"] = dict(columns=[cols[c] for c in wc],
+                                                   tuple=tup)
+                        raise ClaimError("NOT A COVERING ARRAY at strength %d: screen "
+                                         "window %d of %d has gaps: %s"
+                                         % (t, wi, len(wins), r["summary"].replace(
+                                             "NOT A COVERING ARRAY: ", "")))
+                    if r["outcome"] == "error":
+                        raise ClaimError("ca_verify error in screen window %d: %s"
+                                         % (wi, r["stderr"] or r["summary"]))
+                    if r["outcome"] == "timeout":
+                        if slow and not ctx.get("apply"):
+                            # too slow to screen here, and not a failure: after the merge it is
+                            # checked exactly in shards (certificate-check.yml) before it enters
+                            cl["status"] = "deferred"
+                            cl["notes_out"].append(
+                                "the screen did not finish in the budget (window %d of %d); after the merge "
+                                "this array is checked exactly in shards by certificate-check.yml, and it "
+                                "enters the table only if that check passes" % (wi, len(wins)))
+                            break
+                        raise ClaimError("screen did not finish: window %d of %d "
+                                         "ran out of budget" % (wi, len(wins)))
+                cl["seconds"]["screen"] = time.monotonic() - screen_start
+                if cl["status"] != "deferred":
+                    cl["status"] = "screened"
+                cl["screen"] = dict(windows=len(wins), width=ctx["window"],
+                                    seed=sha[:16])
+            # a property of the array for its use as an ingredient: the
+            # largest number of rows that symbol permutations make constant
+            cr_start = time.monotonic()
+            cr_budget = min(ctx["constant_rows_budget"], deadline() - time.monotonic())
+            cl["constant_rows"] = (run_constant_rows(ctx["constant_rows"], canon_path, v,
+                                                     cr_budget) if cr_budget > 1 else None)
+            cl["constant_rows_why"] = ("no constant_rows program (no C compiler?)"
+                                       if ctx["constant_rows"] is None else
+                                       "over the time or memory budget" if cl["constant_rows"] is None
+                                       else "")
+            cl["seconds"]["constant_rows"] = time.monotonic() - cr_start
+    except ClaimError as e:
+        if ctx.get("verify_only"):
+            if keepable_failure(str(e)):
+                cl["verdict"] = verdict_of(cl, t, v, k, N, "fail", str(e), cl["notes_out"][n0:])
+            else:
+                cl["unkept_failure"] = True
+        raise
+    if ctx.get("verify_only") and cl["status"] in ("verified", "screened") and not cl.get("sharded"):
+        cl["verdict"] = verdict_of(cl, t, v, k, N, "pass", "", cl["notes_out"][n0:])
+
+
 def check_claim(cl, ctx, deadline):
     """Fill cl (a dict) with the outcome of checking one claim."""
     sub = ctx["subdir"]
@@ -1177,150 +1420,14 @@ def check_claim(cl, ctx, deadline):
         # (CONVENTIONS.md section 6, version 1.4): a flag for the maintainer, never a failure
         cl["above_rule"] = above_rule_flag(ctx, t, v, k, N) if cl["comparison"] == "exceeds_table" else None
 
-        # verification
-        with tempfile.TemporaryDirectory(prefix="casub-") as tmp:
-            canon_path = os.path.join(tmp, "canon.txt")
-            with open(canon_path, "w", encoding="utf-8", newline="\n") as f:
-                f.write(text)
-            budget = ctx["budget"]
-            wild = any(None in row for row in rows)
-            slow = sharded_after_merge(N, t, v, k, ctx["threads"], budget) or bool(cl.get("overflow"))
-            mode, why = full_or_screen(N, t, v, k, ctx["threads"], budget, ctx["window"],
-                                       ctx["threshold"], wild)
-            if cl.get("overflow") and not ctx.get("apply"):
-                # past the checking time of one submission (overflow_indices): not checked here, and not
-                # a failure; after the merge it is checked exactly in shards, and enters only if that passes
-                cl["status"] = "deferred"
-                cl["notes_out"].append(
-                    "the arrays of this submission together need more than %d minutes of checking; this one "
-                    "and those after it are checked exactly in shards by certificate-check.yml after the "
-                    "merge, and enter the table only if that check passes" % int(BATCH_MINUTES))
-                mode = "none"
-            if slow and ctx.get("apply"):
-                # on main a claim too slow for the budget is decided by its sharded exact check
-                # (certificate-check.yml), as for a deposit; a claim the shards could not take is screened
-                ex = ctx.get("exact")
-                if ex is None:
-                    cl["status"] = "waiting"
-                    cl["notes_out"].append("checked exactly in shards by certificate-check.yml; no result of it "
-                                           "yet, so the submission waits (nothing is added, nothing rejected)")
-                    mode = "none"
-                elif sha in ex:
-                    outcome, how = ex[sha]
-                    if outcome == "failed":
-                        raise ClaimError(how)
-                    if outcome != "verified":
-                        raise ClaimError("the sharded exact check did not complete (%s); start "
-                                         "certificate-check.yml for this submission again" % how)
-                    cl["status"] = "verified"
-                    cl["sharded"] = how
-                    cl["notes_out"].append("sharded exact check on main: " + how)
-                    mode = "none"
-            cl["predicted_seconds"] = predict_verify_seconds(N, t, v, k, ctx["threads"], wild)
-            if mode == "screen":
-                cl["notes_out"].append(why)
-            if mode == "full":
-                left = deadline() - time.monotonic()
-                if left <= 0:
-                    raise ClaimError("not checked: total time budget exhausted")
-                r = run_ca_verify(ctx["ca_verify"], canon_path, t, v,
-                                  ctx["threads"], min(budget, left))
-                cl["seconds"]["verify"] = r["seconds"]
-                cl["counted"] = r["stderr"].startswith("ca_verify stopped")
-                if r["outcome"] == "verified":
-                    cl["status"] = "verified"
-                elif r["outcome"] == "gaps":
-                    if r["missing"]:
-                        cols, tup = r["missing"][0]
-                        cl["uncovered"] = dict(columns=cols, tuple=tup)
-                    raise ClaimError("NOT A COVERING ARRAY at strength %d: %s"
-                                     % (t, r["summary"].replace(
-                                         "NOT A COVERING ARRAY: ", "")))
-                elif r["outcome"] == "error":
-                    raise ClaimError("ca_verify error: %s" % (r["stderr"] or r["summary"]))
-                else:
-                    if k <= ctx["window"]:
-                        if not (slow and not ctx.get("apply")):
-                            raise ClaimError("full verification did not finish within "
-                                             "%s and the array is too narrow to "
-                                             "screen" % fmt_secs(min(budget, left)))
-                        # too slow to check here and too narrow to screen, and not a failure: after
-                        # the merge it is checked exactly in shards (certificate-check.yml), and it
-                        # enters only if that check passes
-                        cl["status"] = "deferred"
-                        cl["notes_out"].append(
-                            "the full check did not finish in the budget and the array is too narrow to "
-                            "screen; after the merge it is checked exactly in shards by "
-                            "certificate-check.yml, and it enters the table only if that check passes")
-                    else:
-                        cl["notes_out"].append("full verification did not finish "
-                                               "within %s; fell back to the screen"
-                                               % fmt_secs(min(budget, left)))
-                        mode = "screen"
-            if mode == "screen":
-                wins = screen_windows(k, sha, ctx["windows"], ctx["window"])
-                screen_start = time.monotonic()
-                stop_at = min(screen_start + budget, deadline())
-                sub_path = os.path.join(tmp, "window.txt")
-                for wi, cols in enumerate(wins, 1):
-                    left = stop_at - time.monotonic()
-                    if left <= 0:
-                        if slow and not ctx.get("apply"):
-                            cl["status"] = "deferred"
-                            cl["notes_out"].append(
-                                "the screen did not finish in the budget (%d of %d windows); after the merge "
-                                "this array is checked exactly in shards by certificate-check.yml, and it "
-                                "enters the table only if that check passes" % (wi - 1, len(wins)))
-                            break
-                        raise ClaimError("screen did not finish: %d of %d windows "
-                                         "done when the budget ran out"
-                                         % (wi - 1, len(wins)))
-                    with open(sub_path, "w", encoding="utf-8", newline="\n") as f:
-                        for row in rows:
-                            f.write(" ".join("NA" if row[c] is None else str(row[c])
-                                             for c in cols) + "\n")
-                    r = run_ca_verify(ctx["ca_verify"], sub_path, t, v,
-                                      ctx["threads"], left)
-                    if r["outcome"] == "gaps":
-                        if r["missing"]:
-                            wc, tup = r["missing"][0]
-                            cl["uncovered"] = dict(columns=[cols[c] for c in wc],
-                                                   tuple=tup)
-                        raise ClaimError("NOT A COVERING ARRAY at strength %d: screen "
-                                         "window %d of %d has gaps: %s"
-                                         % (t, wi, len(wins), r["summary"].replace(
-                                             "NOT A COVERING ARRAY: ", "")))
-                    if r["outcome"] == "error":
-                        raise ClaimError("ca_verify error in screen window %d: %s"
-                                         % (wi, r["stderr"] or r["summary"]))
-                    if r["outcome"] == "timeout":
-                        if slow and not ctx.get("apply"):
-                            # too slow to screen here, and not a failure: after the merge it is
-                            # checked exactly in shards (certificate-check.yml) before it enters
-                            cl["status"] = "deferred"
-                            cl["notes_out"].append(
-                                "the screen did not finish in the budget (window %d of %d); after the merge "
-                                "this array is checked exactly in shards by certificate-check.yml, and it "
-                                "enters the table only if that check passes" % (wi, len(wins)))
-                            break
-                        raise ClaimError("screen did not finish: window %d of %d "
-                                         "ran out of budget" % (wi, len(wins)))
-                cl["seconds"]["screen"] = time.monotonic() - screen_start
-                if cl["status"] != "deferred":
-                    cl["status"] = "screened"
-                cl["screen"] = dict(windows=len(wins), width=ctx["window"],
-                                    seed=sha[:16])
-            # a property of the array for its use as an ingredient: the
-            # largest number of rows that symbol permutations make constant
-            cr_start = time.monotonic()
-            cr_budget = min(ctx["constant_rows_budget"], deadline() - time.monotonic())
-            cl["constant_rows"] = (run_constant_rows(ctx["constant_rows"], canon_path, v,
-                                                     cr_budget) if cr_budget > 1 else None)
-            cl["constant_rows_why"] = ("no constant_rows program (no C compiler?)"
-                                       if ctx["constant_rows"] is None else
-                                       "over the time or memory budget" if cl["constant_rows"] is None
-                                       else "")
-            cl["seconds"]["constant_rows"] = time.monotonic() - cr_start
+        # verification: by the verdict kept from this submission's own check job (submission-check.yml, since
+        # 2026-12-09), or here. The verdict depends only on the array, so it is not checked again; everything
+        # above (duplicates, withdrawn arrays, comparison, builds_on) depends on the table and is decided again.
+        kv = kept_verdict(ctx, sha, t, v, k, N)
+        if kv is not None:
+            use_kept(cl, kv, ctx)
+        else:
+            verify_array(cl, ctx, deadline, rows, text, sha, t, v, k, N)
         cl["passed"] = True
     except ClaimError as e:
         cl["reasons"].append(str(e))
@@ -1873,6 +1980,18 @@ def main(argv=None):
                     help="with --apply: the web address of the repository's files at the commit being entered "
                          "(https://github.com/OWNER/REPO/raw/COMMIT). An array above 1 MiB is then read from its "
                          "submission folder (table/EXTERNAL.csv) instead of being stored again in table/arrays")
+    ap.add_argument("--verify-only", action="store_true",
+                    help="the check job after the merge (submission-check.yml): check the arrays as on main, write "
+                         "nothing under the table directory, and keep each array's verdict (--keep-out)")
+    ap.add_argument("--keep-out", metavar="FILE", default=None,
+                    help="with --verify-only: write the verdicts to keep (format %s)" % KEPT_FORMAT)
+    ap.add_argument("--kept", metavar="FILE", default=None,
+                    help="with --apply: the verdicts kept by the check job for this submission; an array with one "
+                         "is not checked again")
+    ap.add_argument("--kept-run", default=None, help="the run that kept them, named in the notes")
+    ap.add_argument("--require-kept", action="store_true",
+                    help="with --apply: an array without a kept verdict is not checked here; the submission waits "
+                         "(exit status 4)")
     ap.add_argument("--selftest", action="store_true",
                     help="re-hash table/arrays against MANIFEST.csv and exit")
     ap.add_argument("--credit-offline", action="store_true",
@@ -1881,6 +2000,10 @@ def main(argv=None):
 
     if a.selftest:
         return selftest(a.table_dir)
+    if a.verify_only and (a.apply or a.kept or a.require_kept):
+        ap.error("--verify-only does not go with --apply, --kept or --require-kept")
+    if (a.kept or a.require_kept) and not a.apply:
+        ap.error("--kept and --require-kept go with --apply")
     if not a.submission:
         ap.error("a submission directory is required")
     sub = os.path.abspath(a.submission)
@@ -1917,8 +2040,10 @@ def main(argv=None):
                table_dir=a.table_dir, manifest=manifest,
                withdrawn_fp=provenance.load_tj_fingerprints(a.table_dir),
                references=load_references(a.table_dir),
-               apply=a.apply, raw_base=a.raw_base,
-               exact=load_sharded(a.exact_result, slug) if a.exact_result else None)
+               apply=a.apply or a.verify_only, raw_base=a.raw_base,
+               exact=load_sharded(a.exact_result, slug) if a.exact_result else None,
+               verify_only=a.verify_only, require_kept=a.require_kept, kept_run=a.kept_run,
+               kept=load_kept(a.kept, slug) if a.kept else None)
 
     start = time.monotonic()
     total = (max(0.0, a.total_budget_minutes) * 60.0
@@ -1950,7 +2075,7 @@ def main(argv=None):
     cert_ok, cert_text = True, ""
     # entering claims.csv on main (--apply): the folder's other files are entered by steps of their own, and may be in
     # the table already, so they are not checked again here (until 2026-12-08 they were, and failed as duplicates)
-    light = [] if a.apply and os.path.isfile(cpath) else others
+    light = [] if (a.apply or a.verify_only) and os.path.isfile(cpath) else others
     if "certificates.csv" in light and not problems:
         cert_ok, cert_text = certificate_light(sub, a, out)
     for name, module in (("upgrade.csv", "check_upgrades"), ("constructions.csv", "check_constructions")):
@@ -2158,6 +2283,12 @@ def main(argv=None):
         json.dump(summary, f, indent=1)
         f.write("\n")
     print(report)
+    if a.verify_only:
+        kept = write_kept(a.keep_out, slug, claims) if a.keep_out else {}
+        print("kept verdicts: %d of %d claims" % (len(kept), len(claims)), file=sys.stderr)
+        # 5: a check of an array stopped for a reason that is not the array's (out of time, a ca_verify error):
+        # the job did not finish its work, and is tried again
+        return 5 if any(c.get("unkept_failure") for c in claims) else 0
     if a.apply and all_pass and cert_ok and waiting:
         return 4
     return 0 if all_pass and cert_ok and not (a.apply and pending) else 1

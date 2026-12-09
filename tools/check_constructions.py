@@ -67,6 +67,47 @@ class ConError(Exception):
     pass
 
 
+class Waiting(Exception):
+    """--require-kept: no kept check of this certificate yet"""
+
+
+# Kept checks (since 2026-12-09; tools/check_submission.py, "Kept verdicts"). After a merge, submission-check.yml runs
+# this script with --verify-only and keeps, per certificate, the result of tools/construction_cert.py (and the rebuilt
+# array when it is stored), the ca_verify cross-check and the constant rows count (--keep-out DIR). The save step of
+# table-page.yml enters the submission with them (--kept DIR, --require-kept): the certificate is not run again; what
+# depends on the table (builds_on, TJ ingredients, duplicates, the comparison) is decided again.
+KEPT_FORMAT = "kept-constructions-1"
+# a failure that names the machine rather than the certificate (no compiler, a helper that did not build or run) is
+# never kept: the job exits 5 and is tried again
+ENV_FAULTS = ("cannot compile", "no C compiler", "No such file or directory", "failed (exit", "Permission denied")
+
+
+def file_sha(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def load_kept(d, slug):
+    k = json.load(open(os.path.join(d, "constructions.json"), encoding="utf-8"))
+    if k.get("format") != KEPT_FORMAT or k.get("slug") != slug:
+        raise SystemExit("%s is not a kept check of the constructions of %s" % (d, slug))
+    return k["certificates"]
+
+
+def kept_entry(ctx, fname, path):
+    kv = (ctx.get("kept") or {}).get(fname)
+    if kv is None or kv.get("file_sha256") != file_sha(path):
+        return None
+    if kv.get("array"):
+        a = os.path.join(ctx["kept_dir"], kv["array"])
+        if not os.path.isfile(a) or cs.sha256_text(open(a, encoding="ascii").read()) != kv["res"]["sha256"]:
+            return None             # the kept array is missing or not the one the certificate rebuilt: check again
+    return kv
+
+
 def tool_hash():
     return hashlib.sha256(open(os.path.join(HERE, "construction_cert.py"), "rb").read()).hexdigest()[:12]
 
@@ -139,19 +180,41 @@ def check_claim(cl, ctx, tmp):
             raise ConError("N k = %d entries is above the %d this route rebuilds; ask the maintainer" % (N * k, limit))
         text_bytes = N * k * (len(str(v - 1)) + 1)
         out_path = os.path.join(tmp, "rebuilt-%d.txt" % cl["line"]) if text_bytes <= STORE_MAX_BYTES else None
-        t0 = time.monotonic()
-        try:
-            if ctx["ca_verify"]:
-                os.environ["CA_VERIFY"] = os.path.abspath(ctx["ca_verify"])
-            res = ccert.run(path, out_path, table_dir=ctx["table_dir"])
-        except ccert.CertError as e:
-            raise ConError("the certificate is malformed: %s" % e)
-        cl["seconds"] = time.monotonic() - t0
+        kv = kept_entry(ctx, fname, path)
+        if kv is None and ctx.get("require_kept"):
+            raise Waiting(fname)
+        if kv is not None:
+            cl["kept"] = kv
+            if kv["outcome"] == "fail":
+                raise ConError(kv["reason"])
+            res = kv["res"]
+            cl["seconds"] = kv.get("seconds") or 0.0
+            if out_path is not None and kv.get("array"):
+                shutil.copyfile(os.path.join(ctx["kept_dir"], kv["array"]), out_path)
+            elif out_path is not None:
+                out_path = None         # not kept, so not stored (only when the job could not keep it)
+            cl["notes_out"].append("certificate checked in its own job after the merge (submission-check.yml%s); not "
+                                   "run again here" % (", run %s" % ctx["kept_run"] if ctx.get("kept_run") else ""))
+        else:
+            t0 = time.monotonic()
+            try:
+                if ctx["ca_verify"]:
+                    os.environ["CA_VERIFY"] = os.path.abspath(ctx["ca_verify"])
+                res = ccert.run(path, out_path, table_dir=ctx["table_dir"])
+            except ccert.CertError as e:
+                keep_fail(cl, ctx, fname, path, "the certificate is malformed: %s" % e)
+                raise ConError("the certificate is malformed: %s" % e)
+            cl["seconds"] = time.monotonic() - t0
+            if not res["ok"]:
+                why = "the certificate is rejected by tools/construction_cert.py: %s" % "; ".join(
+                    "[%s] %s" % f for f in res["failures"][:6])
+                keep_fail(cl, ctx, fname, path, why)
+                raise ConError(why)
+            if ctx.get("verify_only"):
+                cl["kept_out"] = dict(file=fname, file_sha256=file_sha(path), outcome="pass", reason="", res=res,
+                                      seconds=round(cl["seconds"], 3), array_path=out_path)
         kind = res["construction"]
         cl["kind"], cl["res"] = kind, res
-        if not res["ok"]:
-            raise ConError("the certificate is rejected by tools/construction_cert.py: %s" % "; ".join(
-                "[%s] %s" % f for f in res["failures"][:6]))
         if (res["t"], res["v"], res["k"], res["N"]) != (t, v, k, N):
             raise ConError("the certificate gives CA(%s; %s, %s, %s), the claim says CA(%d; %d, %d, %d)"
                            % (res["N"], res["t"], res["k"], res["v"], N, t, k, v))
@@ -208,11 +271,17 @@ def check_claim(cl, ctx, tmp):
                                "rebuilds the array" % (N * k))
         # cross-check: ca_verify on the rebuilt array when it is quick
         pred = cs.predict_verify_seconds(N, t, v, k, ctx["threads"])
-        if cl["stored"] and ctx["ca_verify"] and pred <= CROSS_CHECK_SECONDS and k >= t:
+        kv = cl.get("kept")
+        if kv is not None and "cross_check" in kv:
+            cl["cross_check"] = kv["cross_check"]
+            cl["lines"].append(kv["cross_line"])
+        elif cl["stored"] and ctx["ca_verify"] and pred <= CROSS_CHECK_SECONDS and k >= t:
             r = cs.run_ca_verify(ctx["ca_verify"], out_path, t, v, ctx["threads"], 4 * CROSS_CHECK_SECONDS)
             if r["outcome"] != "verified":
-                raise ConError("the certificate checker and ca_verify disagree (ca_verify: %s); this is a bug, "
-                               "report it" % (r["summary"] or r["outcome"]))
+                why = ("the certificate checker and ca_verify disagree (ca_verify: %s); this is a bug, "
+                       "report it" % (r["summary"] or r["outcome"]))
+                keep_fail(cl, ctx, fname, path, why)
+                raise ConError(why)
             cl["cross_check"] = True
             cl["lines"].append("cross-check: ca_verify verifies the rebuilt array too (%s)" % cs.fmt_secs(r["seconds"]))
         else:
@@ -222,14 +291,52 @@ def check_claim(cl, ctx, tmp):
         if ctx.get("deadline") is not None:
             # a fair share of the time left, so this informational count never uses up the run
             cr_budget = min(cr_budget, max(0.0, ctx["deadline"] - time.monotonic()) / (2 * ctx["claims_left"]))
-        if cl["stored"] and cr_budget > 1:
+        if kv is not None and "constant_rows" in kv:
+            cl["constant_rows"] = kv["constant_rows"]
+        elif cl["stored"] and cr_budget > 1:
             cl["constant_rows"] = cs.run_constant_rows(ctx["constant_rows"], out_path, v, cr_budget)
         else:
             cl["constant_rows"] = None
+        if cl.get("kept_out"):
+            cl["kept_out"].update(cross_check=cl["cross_check"], cross_line=cl["lines"][-1] if cl["lines"] else "",
+                                  constant_rows=cl["constant_rows"])
         cl["passed"] = True
+    except Waiting:
+        cl["waiting"] = True
+        cl["reasons"].append("no kept check of this certificate yet (submission-check.yml); the submission waits")
     except (ConError, OSError, ValueError) as e:
         cl["reasons"].append(str(e))
     return cl
+
+
+def keep_fail(cl, ctx, fname, path, why):
+    """a failure of the certificate itself, kept like a pass"""
+    if ctx.get("verify_only") and any(x in why for x in ENV_FAULTS):
+        cl["env_fault"] = True
+    elif ctx.get("verify_only"):
+        cl["kept_out"] = dict(file=fname, file_sha256=file_sha(path), outcome="fail", reason=why, res=None,
+                              seconds=round(cl.get("seconds") or 0.0, 3), array_path=None)
+
+
+def write_kept(d, slug, claims):
+    """the kept checks, and the rebuilt arrays they store, into directory d"""
+    os.makedirs(os.path.join(d, "arrays"), exist_ok=True)
+    certs = {}
+    for cl in claims:
+        ko = cl.get("kept_out")
+        if not ko:
+            continue
+        ko = dict(ko)
+        ap = ko.pop("array_path", None)
+        ko["array"] = None
+        if ko["outcome"] == "pass" and ap and os.path.isfile(ap):
+            ko["array"] = "arrays/%s.txt" % ko["res"]["sha256"]
+            shutil.copyfile(ap, os.path.join(d, ko["array"]))
+        certs[ko["file"]] = ko
+    with open(os.path.join(d, "constructions.json"), "w", encoding="utf-8") as f:
+        json.dump(dict(format=KEPT_FORMAT, slug=slug, tool=tool_hash(), certificates=certs), f, indent=1, sort_keys=True)
+        f.write("\n")
+    return certs
 
 
 _MANIFEST = None
@@ -380,11 +487,24 @@ def main(argv=None):
     ap.add_argument("--pr", default=None)
     ap.add_argument("--date", default=None)
     ap.add_argument("--constant-rows-minutes", type=float, default=0.34)
+    ap.add_argument("--verify-only", action="store_true",
+                    help="the check job after the merge (submission-check.yml): check as on main, write nothing to the "
+                         "table, keep the results (--keep-out DIR)")
+    ap.add_argument("--keep-out", metavar="DIR", default=None)
+    ap.add_argument("--kept", metavar="DIR", default=None, help="with --apply: the kept checks of this submission")
+    ap.add_argument("--kept-run", default=None)
+    ap.add_argument("--require-kept", action="store_true",
+                    help="with --apply: a certificate without a kept check is not run here; the submission waits "
+                         "(exit status 4)")
     ap.add_argument("--total-budget-minutes", type=float, default=None,
                     help="time for the whole submission (the table workflow's run clock); when it is used up the "
                          "rest is not checked, nothing is applied, and the exit status is 3")
     a = ap.parse_args(argv)
     deadline = (time.monotonic() + 60.0 * a.total_budget_minutes) if a.total_budget_minutes is not None else None
+    if a.verify_only and (a.apply or a.kept or a.require_kept or a.light):
+        ap.error("--verify-only does not go with --apply, --light, --kept or --require-kept")
+    if (a.kept or a.require_kept) and not a.apply:
+        ap.error("--kept and --require-kept go with --apply")
     sub = os.path.abspath(a.submission.rstrip("/"))
     slug = os.path.basename(sub)
     if not cs.SAFE_NAME.match(slug):
@@ -402,7 +522,9 @@ def main(argv=None):
                constant_rows=cs.constant_rows_binary(), cr_budget=a.constant_rows_minutes * 60.0,
                deadline=deadline, claims_left=1,
                date=a.date or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"),
-               snapshot_id=("pr-%s" % a.pr) if a.pr and a.pr != "main" else slug, tool=tool_hash(), taken=taken)
+               snapshot_id=("pr-%s" % a.pr) if a.pr and a.pr != "main" else slug, tool=tool_hash(), taken=taken,
+               verify_only=a.verify_only, require_kept=a.require_kept, kept_run=a.kept_run,
+               kept=load_kept(a.kept, slug) if a.kept else None, kept_dir=a.kept)
     problems, claims = [], []
     sizes = [os.path.getsize(os.path.join(sub, n)) for n in os.listdir(sub) if os.path.isfile(os.path.join(sub, n))] \
         if os.path.isdir(sub) else []
@@ -427,8 +549,11 @@ def main(argv=None):
             ctx["claims_left"] = len(claims) - i
             check_claim(cl, ctx, tmp)
         ok = bool(claims) and not problems and all(c.get("passed") for c in claims)
+        waiting = [c["line"] for c in claims if c.get("waiting")]
         applied = None
-        if ok and a.apply and not a.light:
+        if a.verify_only and a.keep_out:
+            write_kept(a.keep_out, slug, claims)
+        if ok and a.apply and not a.light and not waiting:
             try:
                 applied = apply(claims, ctx)
             except (ConError, OSError) as e:
@@ -438,6 +563,10 @@ def main(argv=None):
         if applied:
             text += ("\nApplied: %d rows appended to `table/ca_table.csv`, %d arrays added to `table/arrays/`, the "
                      "certificates stored in `table/constructions/%s/`.\n" % (applied[0], applied[1], slug))
+        elif a.apply and not a.light and waiting and not [c for c in claims if c.get("reasons") and not c.get("waiting")]:
+            text += ("\nNot applied yet: constructions.csv line%s %s wait%s for the check in its own job "
+                     "(submission-check.yml). Nothing is added and nothing is rejected.\n"
+                     % ("" if len(waiting) == 1 else "s", ", ".join(map(str, waiting)), "s" if len(waiting) == 1 else ""))
         elif a.apply and not a.light:
             text += "\nNot applied: the submission did not pass.\n"
     out = a.out or "check-%s" % slug
@@ -449,7 +578,14 @@ def main(argv=None):
                        claims=[dict(file=c["raw"].get("file"), passed=c.get("passed"), sha256=c.get("sha256"),
                                     reasons=c.get("reasons")) for c in claims]), f, indent=1)
     print(text)
-    return 3 if out_of_time else 0 if ok else 1
+    if out_of_time:
+        return 3
+    if a.verify_only:
+        # the job did its work (every verdict that can be kept is kept), except where the machine was at fault
+        return 5 if any(c.get("env_fault") for c in claims) else 0
+    if a.apply and waiting and not problems and not [c for c in claims if c.get("reasons") and not c.get("waiting")]:
+        return 4
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":
