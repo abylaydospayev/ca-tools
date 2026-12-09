@@ -342,7 +342,7 @@ t,v,k_min,k_max,bound,rule,theorem,reference,derivation
 4,6,861,1718,1512,R2,"CAN(t,k,v) >= v CAN(t-1,k-1,v) (fixing a symbol)",lb-lkklf2011;lb-pt1989,"R2 6 x CAN(3,860,6) >= 252 [R2 6 x CAN(2,859,6) >= 42 [R10 Poljak and Tuza 1989, Theorem 1, p. 113]]"
 4,6,1719,3219,1692,R2,"CAN(t,k,v) >= v CAN(t-1,k-1,v) (fixing a symbol)",lb-lkklf2011;lb-smm1998,"R2 6 x CAN(3,1718,6) >= 282 [R2 6 x CAN(2,1717,6) >= 47 [R16 Stevens, Moura and Mendelsohn 1998, Theorem 4, eq. (4)]]"
 4,6,3220,6437,1728,R2,"CAN(t,k,v) >= v CAN(t-1,k-1,v) (fixing a symbol)",lb-lkklf2011;lb-pt1989,"R2 6 x CAN(3,3219,6) >= 288 [R2 6 x CAN(2,3218,6) >= 48 [R10 Poljak and Tuza 1989, Theorem 1, p. 113]]"
-4,6,6438,10000,1908,R2,"CAN(t,k,v) >= v CAN(t-1,k-1,v) (fixing a symbol)",lb-lkklf2011;lb-smm1998,"R2 6 x CAN(3,6437,6) >= 318 [R2 6 x CAN(2,6436,6) >= 53 [R16 Stevens, Moura and Mendelsohn 1998, Theorem 4, eq. (4)]]"
+4,6,6438,10099,1908,R2,"CAN(t,k,v) >= v CAN(t-1,k-1,v) (fixing a symbol)",lb-lkklf2011;lb-smm1998,"R2 6 x CAN(3,6437,6) >= 318 [R2 6 x CAN(2,6436,6) >= 53 [R16 Stevens, Moura and Mendelsohn 1998, Theorem 4, eq. (4)]]"
 4,7,5,9,2401,R0,"CAN(t,k,v) >= v^t",,R0 v^t
 4,7,10,10,2478,R2,"CAN(t,k,v) >= v CAN(t-1,k-1,v) (fixing a symbol)",lb-lkklf2011;fuse-ckrs2010,"R2 7 x CAN(3,9,7) >= 354 [R15 Colbourn, Keri, Rivas Soriano and Schlage-Puchta 2010, Theorem 8.1: v^3+11]"
 4,7,11,1718,2548,R2,"CAN(t,k,v) >= v CAN(t-1,k-1,v) (fixing a symbol)",lb-lkklf2011;lb-smm1998,"R2 7 x CAN(3,10,7) >= 364 [R2 7 x CAN(2,9,7) >= 52 [R12 Stevens, Moura and Mendelsohn 1998, Theorem 6, pp. 292-293]]"
