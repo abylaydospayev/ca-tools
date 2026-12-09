@@ -1,10 +1,7 @@
 name: Site
 
 on:
-  workflow_run:
-    workflows: ["Table page"]
-    types: [completed]
-    branches: [main]
+  # started by table-page.yml after each successful run (since 2026-12-08), or by hand
   workflow_dispatch:
 
 permissions:
@@ -14,7 +11,6 @@ permissions:
 
 jobs:
   build:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
