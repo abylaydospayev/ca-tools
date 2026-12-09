@@ -131,6 +131,8 @@ laverdi-2026-11,2026-11-24T04:14:54Z,pull_request,https://github.com/chrispbsmol
 lehmann-2026-11-ca73,2026-11-26T18:33:10Z,pull_request,https://github.com/chrispbsmolen/ca-tools/pull/90,
 lfsr-rms2014,2013-09-08,paper,"doi:10.1007/s10623-013-9835-2, Crossref published-online, exact day",
 lfsr-sm2025,2025-02-14,paper,"doi:10.1002/jcd.21963, J. Combin. Des. (Crossref published-online 2025-02-14)",
+li-haoqian-2026-12-t2,2026-12-08T10:38:14Z,pull_request,https://github.com/chrispbsmolen/ca-tools/pull/226,
+li-haoqian-2026-12-t2-b3,2026-12-08T11:31:57Z,pull_request,https://github.com/chrispbsmolen/ca-tools/pull/228,
 matsuda-2026-12-ca19-53,2026-12-06T04:46:32Z,pull_request,https://github.com/chrispbsmolen/ca-tools/pull/178,
 mipog-yz2011,2011-12-31,paper,"doi:10.7763/IJCTE.2011.V3.337, Crossref published-print, year only, last day of the year used",
 mobius-sms2025,2025-10-16,paper,"arXiv:2510.13122v1, submitted 16 Oct 2025, the first version; its abstract already gives CA(3q^4 - 2; 4, (q^2+1)/2, q) and CA(5q^4 - 4q^3 - q^2 + 2q; 4, q^2+1, q), the families of every cited size (arXiv submission history; the earliest version that contains the size, CONVENTIONS section 9)",
