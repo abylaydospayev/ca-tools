@@ -2975,9 +2975,12 @@ def load_cyclo(cert, raw, path, table_dir):
     plain: rows and columns GF(p), entry cls(c - r), diag on c = r: p x p. shifted: for s in Z_v the
     plain array plus s (mod v) and a last column s: v p x (p + 1). The array is the first k columns.
     "shifts" (with form plain, since 2026-12-06): the plain array plus s (mod v) for each s in the list,
-    stacked, |shifts| p x p; the cyclotomy shift arrays of Groemping (R package CAs, cycshiftCA)."""
+    stacked, |shifts| p x p; the cyclotomy shift arrays of Groemping (R package CAs, cycshiftCA).
+    "constant_rows": rows of one symbol each, after the others; with "constant_rows_first": true (since
+    2026-12-09) before them, as cycshiftCA writes some of its arrays. Only the order of the rows changes, so
+    the array's sha256, not its coverage."""
     only_keys(cert, ("format", "construction", "t", "v", "p", "g", "form", "diag", "shifts", "constant_rows",
-                     "expected", "notes"),
+                     "constant_rows_first", "expected", "notes"),
               "certificate")
     if cert.get("format") != FORMAT:
         raise CertError("format must be %r" % FORMAT)
@@ -2998,7 +3001,13 @@ def load_cyclo(cert, raw, path, table_dir):
     const = cert.get("constant_rows", [])
     if not (isinstance(const, list) and all(is_int(x) and 0 <= x < v for x in const) and len(set(const)) == len(const)):
         raise CertError("constant_rows must be a list of distinct symbols 0..%d" % (v - 1))
+    first = cert.get("constant_rows_first", False)
+    if first not in (True, False):
+        raise CertError("constant_rows_first must be true or false")
+    if first and not const:
+        raise CertError("constant_rows_first goes with a non-empty constant_rows")
     c = {"kind": CYCLO_KIND, "t": t, "v": v, "p": p, "g": g, "form": form, "diag": diag, "const": list(const),
+         "const_first": first,
          "shifts": list(shifts) if form == "plain" else list(range(v)),
          "cols": p + (form == "shifted"), "cert_sha256": hashlib.sha256(raw).hexdigest(), "ingredients": {}}
     parse_expected(cert, c)
@@ -3022,11 +3031,15 @@ def cyclo_rows(c, order=None):
     p, v, diag = c["p"], c["v"], c["diag"]
     cls = cyclo_classes(c)
     cols = order if order is not None else list(range(c["cols"]))
+    if c.get("const_first"):
+        for s in c.get("const", ()):
+            yield [s] * len(cols)
     for s in c.get("shifts", range(v) if c["form"] == "shifted" else (0,)):
         for r in range(p):
             yield [s if col == p else ((diag if col == r else cls[(col - r) % p]) + s) % v for col in cols]
-    for s in c.get("const", ()):
-        yield [s] * len(cols)
+    if not c.get("const_first"):
+        for s in c.get("const", ()):
+            yield [s] * len(cols)
 
 
 def cyclo_order(c):

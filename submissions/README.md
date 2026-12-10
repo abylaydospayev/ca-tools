@@ -747,16 +747,22 @@ maintainer) remains.
 A SCREENED row is evidence, not proof, and it does not count as best
 known. Anyone, not only its submitter, can ask for the exact check of
 SCREENED entries, with a pull request that adds one directory
-`submissions/<slug>/` holding only `upgrade.csv`:
+`submissions/<slug>/` holding only `upgrade.csv` (and, for kind
+`construction`, its certificates):
 
     kind,sha256,credit,notes
 
-`kind` is `array` or `family`. For `array`, `sha256` is the
+`kind` is `array`, `family` or `construction`. For `array`, `sha256` is the
 `array_sha256` of the SCREENED row, and the array must be stored in
 `../table/arrays/` or listed in `../table/EXTERNAL.csv` (a deposit). For
 `family`, `sha256` is the `family_sha256` of a SCREENED covering perfect
 hash family stored in `../table/certificates/`. (A SCREENED row given by a
-family is named by its family, not by its array.) `credit` names the
+family is named by its family, not by its array.) For `construction`
+(since 2026-12-09), `sha256` is the `array_sha256` of a SCREENED array row
+as for `array`, and the directory also holds a construction certificate
+(`*.cert.json`, `../tools/CONSTRUCTION_CERT.md`) whose
+`expected.array_sha256` is that hash: an array too large for `ca_verify`
+is then proved by its construction instead. `credit` names the
 person who asks, with a real name as for any submission (Rule 5), and
 `notes` is free text and may be empty. For example
 
@@ -773,7 +779,9 @@ check as every submission) confirms for every entry that the row exists,
 is SCREENED, is not retracted and has no VERIFIED row yet, that its array
 or family can be retrieved (the stored file must hash to the row's
 `array_sha256`), and prints the estimate of the exact check and what will
-happen on merge. It does not run the exact check. A run on a pull request uses the pull
+happen on merge. For `construction` it also rebuilds the array from the
+certificate, without the long proof of coverage, and refuses a certificate
+that does not give the row's array. It does not run the exact check. A run on a pull request uses the pull
 request's own copy of the tools, so its verdict is only a report (as
 under "Certificates").
 
@@ -787,7 +795,10 @@ deposit) and checks that its canonical form has the row's hash, and
 there once and each has checked exactly the number of column sets of its
 part, so that together they checked every column set once. A family is
 checked by the exact methods of `cphfcheck`, in shards, as under
-"Certificates". The budget is the one of certificates. The estimate
+"Certificates". A `construction` entry runs every check of its
+certificate (`tools/construction_cert.py`, the proof of coverage
+included) in one job, and passes only when all pass and the rebuilt
+array has the row's hash. The budget is the one of certificates. The estimate
 is doubled, each entry may use at most 20 shards of at most 5 hours on 4
 cores, and the whole request shares 400 core-hours and 250 jobs, taken
 by its entries in the order of `upgrade.csv`. Nothing is sampled. Then
@@ -801,8 +812,11 @@ in the SCREENED row), then say "exact check of the SCREENED row of DATE,
 requested in submissions/SLUG by CREDIT", how it was checked, and the
 comparison with the table at that moment. Its stamp is
 `ca_verify <commit> <date> github-actions` for an array (with
-"(exact, M shards)" when it was split), or `cphfcheck <tool> <date>
-github-actions (CPHF certificate, exact)` for a family.
+"(exact, M shards)" when it was split), `cphfcheck <tool> <date>
+github-actions (CPHF certificate, exact)` for a family, or
+`construction_cert <tool> <date> github-actions (<kind>, exact)` for a
+construction, whose certificate is then kept and listed as under
+"Construction certificates" (`../table/constructions/`).
 
 The array's MANIFEST `status_at_entry` (and the older `status`)
 or EXTERNAL status changes from `screened`

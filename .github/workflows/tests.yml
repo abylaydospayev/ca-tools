@@ -116,6 +116,8 @@ jobs:
         run: python3 tools/tests_method_review/test_method_review.py
       - name: Automatic upgrade requests
         run: python3 tools/tests_upgrade/test_auto_upgrade.py
+      - name: Upgrade requests of kind construction (a SCREENED row proved by its certificate)
+        run: python3 tools/tests_upgrade/test_construction_upgrade.py
       - name: Certificates rebuilt only when an input changed (consistency.py --base)
         run: python3 tools/tests_consistency/test_cert_base.py
       - name: Reports on submissions that were not entered (NOT_APPLIED.md)

@@ -412,7 +412,7 @@ def run(keep=None):
     cases = [("an entry with a VERIFIED row", "array,%s,X Y," % ex_sha, "already has a VERIFIED row"),
              ("an unknown sha256", "array,%s,X Y," % ("ab" * 32), "no row of the table"),
              ("kind array for a family row", "array,%s,X Y," % fam_row["array_sha256"], "already has a VERIFIED row"),
-             ("a bad kind", "table,%s,X Y," % sha1, "is not 'array' or 'family'"),
+             ("a bad kind", "table,%s,X Y," % sha1, "is not 'array', 'family' or 'construction'"),
              ("an empty credit", "array,%s,," % sha1, "credit is empty"),
              ("upper-case hex", "array,%s,X Y," % sha1.upper(), "lower-case hex")]
     for i, (name, line, why) in enumerate(cases):
