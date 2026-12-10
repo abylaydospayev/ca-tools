@@ -8183,9 +8183,9 @@ t,v,k,best_N,smallest_array_N,proven_floor,status
 5,3,1747,5241,5241,621,beat_best
 5,3,1753,5259,5259,621,beat_best
 5,3,1759,5277,5277,621,beat_best
-5,3,2659,5318,,621,no_array
-5,3,2671,5345,,621,no_array
-5,3,2683,5369,,621,no_array
+5,3,2659,5318,5318,621,beat_best
+5,3,2671,5345,5345,621,beat_best
+5,3,2683,5369,5369,621,beat_best
 5,3,2684,6953,,621,no_array
 5,3,6983,6983,,702,no_array
 5,3,7013,7013,,702,no_array
