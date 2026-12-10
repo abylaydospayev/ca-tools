@@ -42,7 +42,7 @@ a{color:inherit}.mute{color:var(--mute)}.num{font-variant-numeric:tabular-nums}.
 .foot .in{max-width:88rem;margin:0 auto;padding:18px var(--side);font-size:.8rem;color:var(--mute);display:flex;gap:6px 18px;flex-wrap:wrap}
 .f4{background:#1f6b45;color:#fff}.f3{background:#5fa77d;color:#1d1d1f}.f2{background:#b9dcc6}.f1{background:#e4efe7}.f0{background:#f1f1ec}
 .wrapw{max-width:88rem;margin:0 auto;padding:26px var(--side)}
-.key{display:flex;gap:18px;font-size:.78rem;color:var(--mute);margin-top:14px;align-items:center;flex-wrap:wrap}.key i{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:6px}
+.key{display:flex;gap:18px;font-size:.78rem;color:var(--mute);margin-top:14px;align-items:center;flex-wrap:wrap}.key.top{margin:0 0 14px}.key i{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:6px}
 .hero{background:#fff;border-bottom:1px solid var(--line)}.hero .in{max-width:88rem;margin:0 auto;padding:44px var(--side) 36px;display:grid;grid-template-columns:1fr 470px;gap:48px;align-items:center}
 .hero h1{font-size:2.5rem;line-height:1.05;margin:0 0 14px;letter-spacing:-.02em}.hero p{margin:0;color:#333;max-width:36rem}
 .look{border:1px solid var(--fg);border-radius:10px;padding:20px;background:#fff}.look h2{margin:0 0 12px;font-size:1rem}
@@ -909,14 +909,14 @@ def main():
             '<div class=hstats><span></span><div><b class=num>%s</b><span>entries</span></div><div><b class=num>%s</b><span>verified entries</span></div>'
             '<div><b class=num>%s</b><span>arrays to download</span></div><div><b class=num>%s</b><span>optimal sizes</span></div>'
             '<div><b>2 to 6</b><span>strengths, v to 25</span></div><div><b>7 to 10</b><span>strengths, binary</span></div></div>'
-            '<main class=wrapw>%s%s%s<div class=key>%s<span>tile: k reached, sizes, verified sizes, optimal sizes, month of last change</span></div></main>'
+            '<main class=wrapw><div class="key top">%s<span>tile: k reached, sizes, verified sizes, optimal sizes, month of last change</span></div>%s%s%s</main>'
             '<aside class=panel id=panel role=dialog aria-labelledby=pt><div class=hd><span id=pl></span><button class=x id=px onclick="closeP()" aria-label="Close summary">&times;</button></div>'
             '<h2 class=big id=pt tabindex=-1></h2><p class=nm id=pn></p><dl><dt>sizes</dt><dd id=p0></dd><dt>verified</dt><dd id=p1></dd><dt>optimal</dt><dd id=p2></dd>'
             '<dt><a id=p3a href="%s#new-since-the-first-release">new since the first release</a></dt><dd id=p3></dd><dt>columns covered</dt><dd id=p4></dd><dt>first size</dt><dd id=p5></dd></dl><a class=go id=pgo></a></aside>') % (
         format(nrows, ","), format(nver, ","), format(narr, ","), format(nopt, ","),
+        "".join('<span><i class=%s></i>%s</span>' % kv for kv in [("f4", "all sizes verified"), ("f3", "mostly verified"), ("f2", "partly verified"), ("f1", "a few verified"), ("f0", "cited only")]),
         block(main_ts, list(range(2, 14)), "alphabets 2 to 13"), block(main_ts, list(range(14, 26)), "alphabets 14 to 25"),
-        block(hi_ts, [2], "binary, strengths 7 to 10") if hi_ts else "",
-        "".join('<span><i class=%s></i>%s</span>' % kv for kv in [("f4", "all sizes verified"), ("f3", "mostly verified"), ("f2", "partly verified"), ("f1", "a few verified"), ("f0", "cited only")]), h0("learn/"))
+        block(hi_ts, [2], "binary, strengths 7 to 10") if hi_ts else "", h0("learn/"))
     script = ("<script>var D=%s;var cur=null;function fmt(n){return n.toLocaleString('en-US')}"
               "function openP(id){var c=D[id];if(!c)return;var p=id.split('-');document.querySelectorAll('.el.sel').forEach(function(e){e.classList.remove('sel')});"
               "if(cur===id){closeP();return}cur=id;document.querySelector('[data-tv=\"'+id+'\"]').classList.add('sel');var s=c.s;"
