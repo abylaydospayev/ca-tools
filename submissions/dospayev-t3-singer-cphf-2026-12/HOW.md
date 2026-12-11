@@ -31,6 +31,14 @@ Raaphorst, Moura and Stevens (2014); the parameters below are new.
 | 13 | 4 | 915 | 8785 | 1 | 5 | 183 | (2, 0, 1) | [1, 13, 1, 170] | [[0, 95, 163, 20, 16], [0, 38, 153, 18, 9], [0, 71, 165, 166, 35], [0, 69, 90, 3, 100]] |
 | 19 | 3 | 508 | 20575 | 3 | 4 | 127 | (2, 0, 4) | [1, 247, 83] | [[0, 77, 87, 25], [0, 50, 56, 25], [0, 203, 7, 173]] |
 
+## Rebuilding
+
+Built from: nothing. Each family is built from scratch from the parameters in the table above.
+
+Program: the recipe in the Construction section with the parameters in the table above. For each row,
+take the primitive cubic (a0, a1, a2), the multipliers m and the offsets c[i][o], and put the point with
+index m_i * d * x + c[i][o] (mod v) in row i, column (o, x). No search is needed to rebuild the families.
+
 ## Checks
 
 Every family passed tools/cphf/cphfcheck.c of this repository (mode full, every set of 3 columns,
