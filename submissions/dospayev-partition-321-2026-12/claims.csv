@@ -1,0 +1,2 @@
+t,v,k,N,file,source_detail,construction,builds_on,credit,notes
+3,4,277,321,CA_321_3_277_4.txt,"Extension of Piyush Kumar's table/arrays/CA_304_3_276_4.txt. Exact certificate in HOW.md.","Partition of 76 four-row groups by simulated annealing, one extra column and 17 repair rows from coloring incompatible pair assignments",ck-cck1999;group-ms2005;sa-cgmc2003,Abylay Dospayev,
