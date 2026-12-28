@@ -1,0 +1,2 @@
+t,v,k,N,file,source_detail,construction,builds_on,credit,notes
+3,4,287,359,CA_359_3_287_4.txt,"Extension of Piyush Kumar’s CA(344; 3, 286, 4). Exact certificate in HOW.md.","Group partition by simulated annealing guided by incompatibility cliques, one extra column and 15 repair rows from graph coloring",ck-cck1999;group-ms2005;sa-cgmc2003,Abylay Dospayev,
