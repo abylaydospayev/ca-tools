@@ -1,5 +1,8 @@
 # CA(321; 3, 277, 4)
 
+Construction: Four-way partition of row groups by simulated annealing with graph coloring and local search to cover missing pairs.
+Built from: Piyush Kumar's table/arrays/CA_304_3_276_4.txt, based on his table/arrays/CA_304_3_256_4.txt.
+Program: Run the Python 3 recipe below in the repository root. The stored 76 labels and 17 repair strings reproduce the array exactly without a randomized search.
 AI tools used: yes
 
 I extended Piyush Kumar's table/arrays/CA_304_3_276_4.txt, preserving its rows and columns in order. Kumar used his CA(304; 3, 256, 4) based on Giovanni Arangio's additive-map construction. See submissions/kumar-2026-12-extensions/HOW.md for the starting construction and its discussion of earlier block-constant columns by Yang Yu and Matt Van Horn.
