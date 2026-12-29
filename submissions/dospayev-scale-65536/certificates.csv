@@ -1,0 +1,5 @@
+t,v,k,N,file,mode,source_detail,construction,builds_on,credit,notes
+3,8,16384,3536,CPHF_7_16384_8_3.txt,auto,"Affine CPHF with 7 binary-linear maps from scratch, basis images in HOW.md",Sherwood affine CPHF via conditional expectations on binary planes,cphf-smc2006,Abylay Dospayev,
+3,8,32768,4040,CPHF_8_32768_8_3.txt,auto,"Affine CPHF with 8 binary-linear maps from scratch, basis images in HOW.md",Sherwood affine CPHF via conditional expectations on binary planes,cphf-smc2006,Abylay Dospayev,
+3,8,65536,4544,CPHF_9_65536_8_3.txt,auto,"Affine CPHF with 9 binary-linear maps from scratch, basis images in HOW.md",Sherwood affine CPHF via conditional expectations on binary planes,cphf-smc2006,Abylay Dospayev,
+3,16,32768,24496,CPHF_6_32768_16_3.txt,auto,"Affine CPHF with 6 binary-linear maps from scratch, basis images in HOW.md",Sherwood affine CPHF via conditional expectations on binary planes,cphf-smc2006,Abylay Dospayev,
