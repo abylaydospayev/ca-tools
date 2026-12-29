@@ -1,0 +1,3 @@
+t,v,k,N,file,mode,source_detail,construction,builds_on,credit,notes
+3,8,128,1520,CPHF_3_128_8_3.txt,auto,"Affine CPHF with 3 binary-linear maps from scratch, basis images in HOW.md",Sherwood affine CPHF using binary-linear maps,cphf-smc2006,Abylay Dospayev,
+3,16,512,12256,CPHF_3_512_16_3.txt,auto,"Affine CPHF with 3 binary-linear maps from scratch, basis images in HOW.md",Sherwood affine CPHF using binary-linear maps,cphf-smc2006,Abylay Dospayev,
