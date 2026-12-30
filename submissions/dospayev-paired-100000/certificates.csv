@@ -1,0 +1,5 @@
+t,v,k,N,file,mode,source_detail,construction,builds_on,credit,notes
+3,8,512,1968,CPHF_4_512_8_3.txt,auto affine pairs 2,"From scratch, basis images in HOW.md",Binary-linear maps with a paired restriction,cphf-smc2006,Abylay Dospayev,
+3,8,4096,2976,CPHF_6_4096_8_3.txt,auto affine pairs 2,"From scratch, basis images in HOW.md",Binary-linear maps with a paired restriction,cphf-smc2006,Abylay Dospayev,
+3,8,100000,4880,CPHF_10_100000_8_3.txt,"auto affine pairs 2,2,2","Restricted affine CPHF from scratch, basis images in HOW.md",Binary-linear maps with paired restrictions and column deletion,cphf-smc2006,Abylay Dospayev,
+3,16,100000,28336,CPHF_7_100000_16_3.txt,auto affine pairs 2,"Restricted affine CPHF from scratch, basis images in HOW.md",Binary-linear maps with paired restrictions and column deletion,cphf-smc2006,Abylay Dospayev,
